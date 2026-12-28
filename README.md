@@ -8,13 +8,14 @@ Lettore IPTV per Windows, scritto in Rust con Tauri. Più liste in un solo menù
 
 ## Installazione
 1. Scarica `Opalcast-Setup.exe` dalla pagina [Releases](https://github.com/OkanFeNwa/Opalcast/releases/latest).
-2. Aprilo e premi **Installa**. Non ha una firma digitale, quindi Windows può mostrare un avviso di SmartScreen: scegli **Ulteriori informazioni → Esegui comunque** solo se lo hai scaricato da qui.
+2. Aprilo, scegli la cartella se vuoi cambiarla e premi **Installa**. Non ha una firma digitale, quindi Windows può mostrare un avviso di SmartScreen: scegli **Ulteriori informazioni → Esegui comunque** solo se lo hai scaricato da qui.
 
 Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire diverso).
 
 ## Cosa fa
 - **Liste:** aggiungi quante liste M3U vuoi, da link o da file. I canali finiscono in un solo menù per categorie, senza doppioni.
-- **Menù:** ricerca, preferiti e recenti.
+- **Menù:** ricerca, preferiti e recenti. Si può nascondere.
+- **Video:** a schermo intero, oppure a tutta finestra.
 - **Guarda insieme:** crea una stanza, manda l'invito e guardate lo stesso canale. Pausa, ripresa e cambio canale valgono per entrambi.
 - **Impostazioni:** qualità, memoria di riserva, sottotitoli, colore, intensità del vetro, animazioni e altro.
 - **Canali con formati vecchi:** si aprono in VLC con un clic, se è installato.

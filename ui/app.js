@@ -168,6 +168,25 @@ async function full(on = !document.body.classList.contains('full')) {
   document.body.classList.toggle('full', on);
 }
 
+/** Il video occupa tutta la finestra, senza passare allo schermo intero. */
+function fillWindow(on = !document.body.classList.contains('fill')) {
+  if (on && !player.channel) return;
+  document.body.classList.toggle('fill', on);
+  $('fill').classList.toggle('active', on);
+  $('fill').ariaPressed = on;
+  side();
+  wake();
+}
+function side(narrow = prefs.narrow) {
+  if (narrow !== prefs.narrow) { prefs.narrow = narrow; save(); }
+  document.body.classList.toggle('narrow', narrow);
+  $('side').inert = narrow || document.body.classList.contains('fill');
+  $('side-toggle').ariaExpanded = !narrow;
+  $('side-toggle').ariaLabel = narrow ? 'Mostra il menù canali' : 'Nascondi il menù canali';
+}
+
+$('fill').onclick = () => fillWindow();
+$('side-toggle').onclick = () => side(!prefs.narrow);
 $('play').onclick = playPause;
 $('star').onclick = favorite;
 $('vlc').onclick = vlc;
@@ -179,13 +198,13 @@ video.ondblclick = $('cover').ondblclick = e => { if (e.target === e.currentTarg
 // ---- Comandi che spariscono durante la visione ----
 let idle;
 function wake() {
-  screen.classList.remove('idle');
+  document.body.classList.remove('idle');
   clearTimeout(idle);
   idle = setTimeout(() => {
-    if (screen.dataset.state === 'on' && player.playing && !$('bar').matches(':hover, :has(:focus-visible)')) screen.classList.add('idle');
+    if (screen.dataset.state === 'on' && player.playing && !document.querySelector('#bar:is(:hover, :has(:focus-visible)), .fill header:is(:hover, :has(:focus-visible))')) document.body.classList.add('idle');
   }, 2600);
 }
-screen.onpointermove = screen.onpointerdown = wake;
+$('stage').onpointermove = $('stage').onpointerdown = wake;
 
 // ---- Finestra e tastiera ----
 $('w-min').onclick = () => win.minimize();
@@ -194,25 +213,27 @@ $('w-close').onclick = () => win.close();
 addEventListener('contextmenu', e => e.target.matches('input') || e.preventDefault());
 addEventListener('keydown', e => {
   if (e.ctrlKey) {
-    if (e.key === 'f') { e.preventDefault(); $('q').select(); $('q').focus(); }
+    if (e.key === 'f') { e.preventDefault(); fillWindow(false); side(false); $('q').select(); $('q').focus(); }
     if (e.key === ',') openSettings();
     return;
   }
   if ($('settings').open || e.altKey) return;
   if (e.key === 'Escape') {
     if (document.body.classList.contains('full')) return full(false);
+    if (document.body.classList.contains('fill')) return fillWindow(false);
     if ($('q').value) { $('q').value = ''; draw(); }
     return e.target.blur();
   }
   if (e.target.matches('input:not([type=range])')) return;
   if (e.key === ' ' && e.target.matches('button:focus-visible')) return;
-  const run = { ' ': playPause, f: () => full(), m: () => $('mute').click(), s: favorite, g: () => toggle(), ArrowUp: () => { volume(prefs.volume + 0.05, false); save(); }, ArrowDown: () => { volume(prefs.volume - 0.05, false); save(); }, PageUp: () => step(-1), PageDown: () => step(1) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  const run = { ' ': playPause, f: () => full(), t: () => fillWindow(), l: () => document.body.classList.contains('fill') || side(!prefs.narrow), m: () => $('mute').click(), s: favorite, g: () => toggle(), ArrowUp: () => { volume(prefs.volume + 0.05, false); save(); }, ArrowDown: () => { volume(prefs.volume - 0.05, false); save(); }, PageUp: () => step(-1), PageDown: () => step(1) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (run) { e.preventDefault(); wake(); run(); }
 });
 
 // ---- Avvio ----
 applySettings();
 volume();
+side();
 await reload();
 if (prefs.settings.resume && prefs.last) open(byUrl.get(prefs.last.url) ?? prefs.last);
 if (prefs.settings.autoRefresh) {

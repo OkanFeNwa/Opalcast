@@ -87,7 +87,7 @@ const panes = {
     opt('Il tuo nome', "Lo vede l'altra persona nella stanza.", h('input', { className: 'field', value: s.name, placeholder: 'Ospite', ariaLabel: 'Il tuo nome', maxLength: 24, onchange: e => change('name', e.target.value.trim()) })),
     h('p', { style: 'margin-top:12px' }, h('small', {}, "Il collegamento è diretto e cifrato. Passano solo comandi, posizione e indirizzo del canale: ognuno riceve il video dalla propria connessione.")),
   ],
-  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Esci da schermo intero': 'Esc', Muto: 'M', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
+  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Riempi la finestra': 'T', 'Esci da schermo intero o finestra piena': 'Esc', 'Mostra o nascondi il menù': 'L', Muto: 'M', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
   Dati: () => [
     opt('Recenti', `${prefs.recents.length} canali`, sure('Svuota', () => { prefs.recents = []; save(); lists.onchange(); draw(); })),
     opt('Preferiti', `${prefs.favorites.length} canali`, sure('Svuota', () => { prefs.favorites = []; save(); lists.onchange(); draw(); })),

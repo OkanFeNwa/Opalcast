@@ -16,7 +16,11 @@ $('go').onclick = async () => {
   $('go').focus();
 };
 
+const place = where => { $('where').textContent = $('where').title = where; };
+$('change').onclick = async () => {
+  try { place(await invoke('choose')); } catch (e) { step('error', 'Qualcosa non va', String(e), 'Riprova'); }
+};
+
 const [where, already] = await invoke('info');
-$('where').textContent = where;
-$('where').title = where;
+place(where);
 if (already) step('start', 'Aggiorna Opalcast', 'Liste, preferiti e impostazioni restano. Se Opalcast è aperto verrà chiuso.', 'Aggiorna');
