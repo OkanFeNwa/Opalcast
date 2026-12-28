@@ -11,7 +11,7 @@ use proxy::{Proxy, Source};
 use room::{Action, Report, Room};
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard}, time::SystemTime};
-use store::{List, Store};
+use store::{List, Listed, Store};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -44,7 +44,7 @@ fn boot(app: State<App>) -> Value {
 }
 
 #[tauri::command(async)]
-fn channels(app: State<App>) -> Vec<Channel> {
+fn channels(app: State<App>) -> Vec<Listed> {
     app.store().channels()
 }
 

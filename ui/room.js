@@ -1,5 +1,5 @@
 import { $, h, icon, invoke, label, prefs, save, toast } from './core.js';
-import { apply, follow, open, player, position, release } from './player.js';
+import { apply, follow, goLive, open, player, position, release } from './player.js';
 
 const panel = $('room'), button = $('room-toggle');
 export const room = { active: false, find: url => null };
@@ -95,6 +95,7 @@ function handle({ type, data }) {
     end();
   } else if (type === 'state') {
     const theirs = data.by_host !== host && data.seq > seq && data.seq > 1;
+    const fresh = data.seq > seq && data.seq > 1;
     seq = data.seq;
     if (!data.channel) return;
     if (data.channel.url !== player.channel?.url) {
@@ -105,6 +106,10 @@ function handle({ type, data }) {
     } else if (data.playing !== player.playing) {
       apply(data.playing);
       if (theirs) toast(`${peer ?? 'Ospite'} ha ${data.playing ? 'ripreso la visione' : 'messo in pausa'}`);
+    } else if (fresh && data.playing) {
+      // Un "riproduci" quando si sta già guardando significa "torna in diretta": le versioni vecchie lo ignorano.
+      goLive();
+      if (theirs) toast(`${peer ?? 'Ospite'} è tornato in diretta`);
     }
   } else if (type === 'report' && data.seq === seq) follow(data);
 }

@@ -121,6 +121,30 @@ export function position() {
   return date ? { kind: 'pdt', at: date / 1000 } : { kind: 'lag', at: engine.latency };
 }
 
+/** Fine della parte di diretta già disponibile, in secondi del video. */
+function liveEdge() {
+  if (isLive()) {
+    const { edge, age } = engine.levels[engine.currentLevel].details;
+    return edge + age;
+  }
+  return engine && kind !== 'hls' && video.buffered.length ? video.buffered.end(video.buffered.length - 1) : null;
+}
+
+/** Ritardo dalla diretta in secondi; null se il canale non è in diretta. La riserva normale non conta come ritardo da recuperare. */
+export function live() {
+  const edge = liveEdge();
+  if (edge === null || video.readyState < 2) return null;
+  const lag = Math.max(0, edge - video.currentTime);
+  return { lag, behind: !player.playing || lag > (kind === 'hls' ? engine.targetLatency ?? 0 : 2) + 5 };
+}
+
+export function goLive() {
+  if (!live()) return;
+  if (kind === 'hls') video.currentTime = engine.liveSyncPosition ?? video.seekable.end(0);
+  else video.currentTime = Math.max(0, liveEdge() - 1);
+  if (!player.playing) apply(true);
+}
+
 let lastJump = 0;
 /** Si avvicina alla posizione dell'altro: piccole differenze con la velocità, grandi con un salto. */
 export function follow(theirs) {

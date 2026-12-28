@@ -3,7 +3,7 @@
 **Scopo.** Vedere la TV via internet da liste M3U proprie, da soli o in due, con un'app da condividere facilmente con altri.
 
 ## Cosa fa
-- Più liste insieme, da link o file, attivabili una per una. Un solo menù per categorie, senza doppioni, con ricerca, preferiti e recenti.
+- Più liste insieme, da link o file, attivabili una per una. Un solo menù per categorie, dove i canali con lo stesso nome compaiono una volta con le loro fonti, con ricerca, preferiti e recenti.
 - Vetro come Opaline: acrilico di Windows, tinta `#101014`, fasce più scure, bordi bianchi sottili, accento lavanda `#CFC4FF`.
 - Animazioni brevi, disattivabili, che rispettano la preferenza di Windows.
 - Stanza a due con invito: pausa, play e cambio canale valgono per entrambi. Il pannello si può comprimere.

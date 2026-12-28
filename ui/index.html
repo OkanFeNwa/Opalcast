@@ -19,6 +19,7 @@
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM17 10l4 4M21 10l-4 4"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 4l2.500 5.200 5.500.8-4 4 1 5.700-5-2.700-5 2.700 1-5.700-4-4 5.500-.8z"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-source" viewBox="0 0 24 24"><path d="M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4"/></symbol>
   <symbol id="i-side" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.500"/><path d="M9.500 5v14"/></symbol>
   <symbol id="i-fill" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="M7 12h10M9.500 9.500L7 12l2.500 2.500M14.500 9.500L17 12l-2.500 2.500"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
@@ -52,16 +53,20 @@
     <div id="bar" class="glass">
       <button id="play" aria-label="Riproduci"><svg><use href="#i-play"/></svg></button>
       <div class="now"><b id="now-name"></b><small id="now-info"></small></div>
+      <button class="chip" id="live" hidden><i class="dot"></i><span></span></button>
       <button class="icon" id="mute" aria-label="Muto" title="Muto (M)"><svg><use href="#i-sound"/></svg></button>
       <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume">
+      <button class="icon" id="source" popovertarget="sources" aria-label="Scegli la fonte" hidden><svg><use href="#i-source"/></svg></button>
       <button class="icon" id="star" aria-label="Preferito" title="Preferito (S)"><svg><use href="#i-star"/></svg></button>
       <button class="icon" id="vlc" aria-label="Apri in VLC" title="Apri in VLC"><svg><use href="#i-vlc"/></svg></button>
       <button class="icon" id="fill" aria-label="Riempi la finestra" title="Riempi la finestra (T)"><svg><use href="#i-fill"/></svg></button>
       <button class="icon" id="full" aria-label="Schermo intero" title="Schermo intero (F)"><svg><use href="#i-full"/></svg></button>
     </div>
+    <div id="sources" class="glass" popover aria-label="Fonti del canale"></div>
   </section>
 </main>
 <dialog id="settings" class="glass" aria-label="Impostazioni"></dialog>
+<div id="context" class="glass" popover role="menu"></div>
 <div id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

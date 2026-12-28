@@ -23,6 +23,14 @@ pub struct Data {
     pub prefs: Value,
 }
 
+/// Canale con il nome della lista da cui viene.
+#[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub channel: Channel,
+    pub list: String,
+}
+
 pub struct Store {
     pub dir: PathBuf,
     pub data: Data,
@@ -70,14 +78,13 @@ impl Store {
         Ok(())
     }
 
-    /// Canali delle liste attive, senza doppioni.
-    pub fn channels(&self) -> Vec<Channel> {
+    /// Canali delle liste attive, senza indirizzi doppi.
+    pub fn channels(&self) -> Vec<Listed> {
         let mut seen = HashSet::new();
         self.data.lists.iter().filter(|l| l.enabled)
-            .filter_map(|l| fs::read_to_string(self.list_file(&l.id)).ok())
-            .filter_map(|text| m3u::parse(&text).ok())
-            .flatten()
-            .filter(|c| seen.insert(c.url.clone()))
+            .filter_map(|l| Some((l, m3u::parse(&fs::read_to_string(self.list_file(&l.id)).ok()?).ok()?)))
+            .flat_map(|(l, channels)| channels.into_iter().map(|channel| Listed { channel, list: l.name.clone() }))
+            .filter(|c| seen.insert(c.channel.url.clone()))
             .collect()
     }
 }
@@ -100,7 +107,7 @@ mod tests {
         s.put(list("b"), "#EXTINF:-1,A2\nhttp://x/1\n#EXTINF:-1,C\nhttp://x/3").unwrap();
         assert!(s.put(list("a"), "<html>").is_err());
         let mut s = Store::open(dir.clone()).unwrap();
-        assert_eq!(s.channels().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
+        assert_eq!(s.channels().iter().map(|c| (c.channel.name.as_str(), c.list.as_str())).collect::<Vec<_>>(), [("A", "a"), ("B", "a"), ("C", "b")]);
         s.remove("a").unwrap();
         assert_eq!(s.channels().len(), 2);
         fs::remove_dir_all(dir).unwrap();
