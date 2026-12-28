@@ -1,3 +1,4 @@
+mod browse;
 #[cfg(windows)]
 mod glass;
 mod guide;
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard}, time::SystemTime};
 use record::{Output, Recorder};
 use store::{List, Listed, Store};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -379,12 +380,18 @@ pub fn run() {
             boot, channels, save_prefs, add_list, add_file, refresh_list, rename_list, enable_list, remove_list,
             probe, video_info, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report, room_say,
             export_data, import_data, guide, record_start, record_stop,
+            browse::browse, browse::browse_hide,
             update::check_update, update::install_update
         ])
         .build(tauri::generate_context!())
         .expect("avvio di Opalcast non riuscito")
-        .run(|app, event| if let RunEvent::Exit = event {
-            let prefs = app.state::<App>().store().data.prefs.clone();
-            update::on_exit(app, &prefs);
+        .run(|app, event| match event {
+            // Una finestra nascosta terrebbe aperto il programma.
+            RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == "main" => browse::close(app),
+            RunEvent::Exit => {
+                let prefs = app.state::<App>().store().data.prefs.clone();
+                update::on_exit(app, &prefs);
+            }
+            _ => {}
         });
 }

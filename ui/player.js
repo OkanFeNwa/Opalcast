@@ -6,7 +6,7 @@ const BUFFER = { basso: [2, 12], normal: [3, 30], alto: [6, 60] };
 let engine = null, kind = '', session = 0, watchdog, pausedAt = 0, started = false;
 
 /** wait: millisecondi prima di dichiarare muto un canale. */
-export const player = { channel: null, playing: false, wait: 30000, onstate() {}, /** Pausa o ripresa fatta dentro il lettore di un sito. */ onuser() {} };
+export const player = { channel: null, playing: false, wait: 30000, onstate() {}, /** Pausa o ripresa fatta dentro il lettore di un sito. */ onuser() {}, /** Il video di un sito è finito. */ onended() {} };
 
 const source = ch => ({ u: ch.url, a: ch.ua ?? '', r: ch.referer ?? '' });
 const isLive = () => kind === 'hls' && !!engine?.levels?.[engine.currentLevel]?.details?.live;
@@ -69,6 +69,7 @@ const order = (cmd, value) => { ordered = Date.now(); frame?.contentWindow.postM
 
 function openEmbed({ site, id, video: recorded, start }) {
   kind = 'embed';
+  told = '';
   // TikTok limita le richieste per nome del sito, e "localhost" è condiviso con tutti.
   const page = site === 'tiktok' ? boot.embed.replace('localhost', 'opalcast.localhost') : boot.embed;
   embedOrigin = new URL(page).origin;
@@ -77,6 +78,8 @@ function openEmbed({ site, id, video: recorded, start }) {
   $('embed').replaceChildren(frame);
   document.body.classList.add('embed');
 }
+/** Vero se il video di un sito è arrivato in fondo ed è ancora lì. */
+export const ended = () => !!frame && told === 'ended';
 /** Se il lettore resta diverso da quanto chiesto, riprova una volta a farlo ripartire e poi mostra lo stato vero. */
 function settle(from, again) {
   setTimeout(() => {
@@ -95,7 +98,7 @@ addEventListener('message', e => {
   if (type === 'ready') { clearTimeout(watchdog); started = true; order(player.playing ? 'play' : 'pause'); return set('on', ''); }
   if (type !== 'state' || !value) return;
   told = value;
-  if (value === 'ended') { player.playing = false; return set('on', ''); }
+  if (value === 'ended') { player.playing = false; set('on', ''); return player.onended(); }
   if ((value === 'playing') === player.playing) return;
   // Si condivide solo ciò che ha fatto l'utente con un clic: il sito può fermarsi anche da solo.
   if (Date.now() - clicked < 2500 && Date.now() - ordered > 1200) return player.onuser(value === 'playing');

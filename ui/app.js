@@ -2,7 +2,7 @@ import { $, boot, h, icon, invoke, label, logo, prefs, save, toast } from './cor
 import { hour, loadGuide, onAir, programs } from './guide.js';
 import { isShort, videoLink } from './links.js';
 import { sameKey } from './names.js';
-import { apply, goLive, live, close, open, player } from './player.js';
+import { apply, close, ended, goLive, live, open, player } from './player.js';
 import { countryName, fame, languageName, listPlace, placesOf } from './places.js';
 import { rec, record } from './record.js';
 import { room, share, toggle } from './room.js';
@@ -195,7 +195,8 @@ const start = ch => { tried.clear(); share({ channel: ch }) || open(ch); };
 const retry = () => { tried.clear(); open(player.channel); };
 
 // ---- Link di YouTube, Twitch e TikTok ----
-async function openLink(text) {
+/** Il canale che corrisponde a un link, con il titolo del video. */
+async function fromLink(text) {
   let link = videoLink(text), name = link?.site === 'twitch' ? link.video ? 'Video di Twitch' : link.id : '';
   if (!link && !isShort(text)) throw 'Link non riconosciuto: usa un video di YouTube o TikTok, oppure un canale o un video di Twitch';
   if (!name) {
@@ -204,8 +205,44 @@ async function openLink(text) {
     if (!link) throw 'Questo link di TikTok non porta a un video';
     name = title.trim() || `Video di ${link.site === 'youtube' ? 'YouTube' : 'TikTok'}`;
   }
-  start({ name, url: link.url, logo: '', groups: [LINK] });
+  return { name, url: link.url, logo: '', groups: [LINK] };
 }
+const openLink = async text => start(await fromLink(text));
+
+// ---- Coda dei video ----
+function drawQueue() {
+  const all = prefs.queue;
+  $('link-toggle').querySelector('span').textContent = all.length ? `Apri link · ${all.length} in coda` : 'Apri link';
+  $('queue').replaceChildren(...all.length ? [h('h2', {}, 'In coda'), ...all.map(ch => h('div', { className: 'item' },
+    h('button', { type: 'button', title: ch.name, onclick: () => { playNext(ch); $('link').hidePopover(); } }, ch.name),
+    h('button', { type: 'button', className: 'icon', ariaLabel: `Togli ${ch.name} dalla coda`, title: 'Togli dalla coda', onclick: () => unqueue(ch) }, icon('x'))))] : []);
+}
+function unqueue(ch) { prefs.queue = prefs.queue.filter(c => c !== ch); save(); drawQueue(); }
+function playNext(ch = prefs.queue[0]) { if (ch) { unqueue(ch); start(ch); } }
+async function enqueue(text) {
+  const ch = await fromLink(text);
+  if (!player.channel || ended()) return start(ch);
+  if (prefs.queue.some(c => c.url === ch.url)) return toast('Questo video è già in coda');
+  prefs.queue = [...prefs.queue, ch].slice(-100);
+  save(); drawQueue();
+  toast(`In coda: ${ch.name}`);
+}
+/** In stanza ognuno ha la sua coda: va avanti prima quella di chi ospita, le altre solo se il video resta finito. */
+function advance() {
+  const { channel } = player;
+  setTimeout(() => { if (player.channel === channel && (ended() || screen.dataset.state === 'error')) playNext(); }, room.active && !room.host ? 3000 + Math.random() * 3000 : 0);
+}
+player.onended = advance;
+drawQueue();
+$('link-queue').onclick = async () => { try { await enqueue($('link-url').value); $('link-url').value = ''; } catch (e) { toast(e); } };
+$('browse').onclick = e => { const { site } = e.target.dataset; if (site) { $('link').hidePopover(); invoke('browse', { site }).catch(toast); } };
+window.__TAURI__.event.listen('browse', ({ payload: { url, queue } }) => {
+  // Il link arriva dalla pagina di un sito: vale solo se è davvero un video.
+  if (!videoLink(url)) return toast('Questo link non porta a un video');
+  if (queue) return enqueue(url).catch(toast);
+  invoke('browse_hide');
+  openLink(url).catch(toast);
+});
 $('link').onsubmit = async e => {
   e.preventDefault();
   const go = $('link').querySelector('.btn');
@@ -333,6 +370,7 @@ function playPause() {
   if (!share({ playing: !player.playing })) apply(!player.playing);
 }
 function step(by) {
+  if (by > 0 && prefs.queue.length && player.channel?.groups?.[0] === LINK) return playNext();
   const order = lane?.some(isCurrent) ? lane : flat();
   if (!order.length) return;
   let i = order.findIndex(isCurrent);
@@ -365,6 +403,8 @@ function nowInfo(state = screen.dataset.state) {
 player.onstate = (state, info, gone) => {
   if (sourceState(state, gone)) return;
   const ch = player.channel, { name } = label(ch);
+  // Un video bloccato non deve fermare la coda.
+  if (state === 'error' && prefs.queue.length && ch.groups?.[0] === LINK && /non permette|non esiste/.test(info)) { toast(`${name}: non si può vedere qui, passo al prossimo`); advance(); }
   cover(state, info);
   $('now-name').textContent = name;
   nowInfo(state);

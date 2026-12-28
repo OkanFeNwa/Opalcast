@@ -3,7 +3,7 @@ import { isEmoji, onlyEmoji, picker } from './picker.js';
 import { apply, follow, goLive, live, open, player, position, release } from './player.js';
 
 const panel = $('room'), button = $('room-toggle');
-export const room = { active: false, find: url => null, onend() {} };
+export const room = { active: false, /** Vero se la stanza l'ho aperta io. */ get host() { return host; }, find: url => null, onend() {} };
 let host = false, invite = '', seq = 0, busy = false, error = '';
 /** Tutti i presenti e il mio numero. Chi ospita è lo 0. */
 let people = [], me = 0, canChat = true, unread = 0;
