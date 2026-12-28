@@ -3534,12 +3534,15 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opalcast"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
+ "aes",
  "axum",
  "data-encoding",
+ "flate2",
  "futures-util",
  "iroh",
+ "quick-xml",
  "rand 0.9.5",
  "reqwest",
  "serde",

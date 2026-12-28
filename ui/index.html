@@ -29,6 +29,8 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
   <symbol id="i-max" viewBox="0 0 24 24"><rect x="6.500" y="6.500" width="11" height="11" rx="1.500"/></symbol>
+  <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.500" fill="currentColor"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h13M12 6l6 6-6 6"/></symbol>
   <symbol id="i-vlc" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5"/></symbol>
 </svg>
 
@@ -46,6 +48,7 @@
   <header data-tauri-drag-region>
     <button class="icon" id="side-toggle" aria-controls="side" title="Menù canali (L)"><svg><use href="#i-side"/></svg></button>
     <button class="chip on" id="update" hidden></button>
+    <button class="chip" id="recording" hidden><i class="dot"></i><span></span></button>
     <button class="chip" id="link-toggle" popovertarget="link" title="Guarda un video di YouTube, Twitch o TikTok"><svg><use href="#i-link"/></svg>Apri link</button>
     <button class="chip" id="room-toggle" aria-expanded="false" aria-controls="room"><i class="dot"></i><span>Guarda insieme</span><svg class="chev"><use href="#i-up"/></svg></button>
     <div class="wb"><button id="w-min" aria-label="Riduci"><svg><use href="#i-min"/></svg></button><button id="w-max" aria-label="Ingrandisci"><svg><use href="#i-max"/></svg></button><button id="w-close" aria-label="Chiudi"><svg><use href="#i-x"/></svg></button></div>
@@ -57,18 +60,21 @@
     <section id="room" class="glass" aria-label="Guarda insieme" inert></section>
     <div id="bar" class="glass">
       <button id="play" aria-label="Riproduci"><svg><use href="#i-play"/></svg></button>
-      <div class="now"><b id="now-name"></b><small id="now-info"></small></div>
+      <button class="now" id="now" popovertarget="guide" disabled><b id="now-name"></b><small id="now-info"></small></button>
       <button class="chip" id="live" hidden><i class="dot"></i><span></span></button>
       <button class="icon" id="mute" aria-label="Muto" title="Muto (M)"><svg><use href="#i-sound"/></svg></button>
       <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume">
       <input id="volume-pct" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Volume in percentuale" title="Scrivi il volume e premi Invio">
       <button class="icon" id="source" popovertarget="sources" aria-label="Scegli la fonte" hidden><svg><use href="#i-source"/></svg></button>
       <button class="icon" id="star" aria-label="Preferito" title="Preferito (S)"><svg><use href="#i-star"/></svg></button>
+      <button class="icon" id="rec" aria-label="Registra" title="Registra (R)"><svg><use href="#i-rec"/></svg></button>
       <button class="icon" id="vlc" aria-label="Apri in VLC" title="Apri in VLC"><svg><use href="#i-vlc"/></svg></button>
       <button class="icon" id="mini" aria-label="Mini player" title="Mini player in primo piano (P)"><svg><use href="#i-mini"/></svg></button>
       <button class="icon" id="fill" aria-label="Riempi la finestra" title="Riempi la finestra (T)"><svg><use href="#i-fill"/></svg></button>
       <button class="icon" id="full" aria-label="Schermo intero" title="Schermo intero (F)"><svg><use href="#i-full"/></svg></button>
     </div>
+    <div id="reactions" aria-hidden="true"></div>
+    <div id="guide" class="glass" popover aria-label="Guida TV"></div>
     <div id="sources" class="glass" popover aria-label="Fonti del canale"></div>
   </section>
 </main>

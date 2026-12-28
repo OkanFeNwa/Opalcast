@@ -1,7 +1,9 @@
 import { $, boot, h, icon, invoke, label, logo, prefs, save, toast } from './core.js';
+import { hour, loadGuide, onAir, programs } from './guide.js';
 import { isShort, videoLink } from './links.js';
 import { sameKey } from './names.js';
 import { apply, goLive, live, close, open, player } from './player.js';
+import { rec, record } from './record.js';
 import { room, share, toggle } from './room.js';
 import { checkUpdate, applySettings, lists, openSettings, setLists } from './settings.js';
 
@@ -31,16 +33,38 @@ function pick(ch) {
 const isDead = ch => !!sources.get(keyOf(ch))?.every(c => prefs.dead[c.url]);
 const DEAD = 'Non raggiungibili';
 
+// ---- Guida TV ----
+const air = ch => onAir([ch, ...sources.get(keyOf(ch)) ?? []]);
+const airing = ({ now, next }) => [now && `In onda: ${now.title} (${hour(now.start)}–${hour(now.stop)})`, next && `Dopo: ${next.title} (${hour(next.start)})`].filter(Boolean).join('\n');
+/** Aggiorna i programmi nelle righe già disegnate e nella barra. */
+function showAir() {
+  for (const el of menu.querySelectorAll('.ch')) airRow(el);
+  if (player.channel) nowInfo();
+}
+function airRow(el) {
+  const it = air(el.channel), text = airing(it), { name, hint } = label(el.channel);
+  el.querySelector('small').textContent = it.now?.title ?? '';
+  el.title = [name, hint, text].filter(Boolean).join('\n');
+}
+const guide = load => loadGuide(load).then(showAir, () => {});
+let asking;
+const guideSoon = () => { clearTimeout(asking); asking = setTimeout(() => guide(true), 1500); };
+setInterval(showAir, 60e3);
+setInterval(() => guide(true), 30 * 60e3);
+lists.onguide = async () => { await loadGuide(true, true); showAir(); return channels.filter(c => air(c).now).length; };
+$('guide').onbeforetoggle = e => e.newState === 'open' && $('guide').replaceChildren(h('h2', {}, `Programmi di ${label(player.channel).name}`), ...programs([player.channel, ...sources.get(keyOf(player.channel)) ?? []]).map(s => h('div', { className: s.start <= Date.now() ? 'show on' : 'show' }, h('time', {}, hour(s.start)), h('span', {}, s.title))));
+
 // ---- Menù ----
 function row(ch, i) {
-  const { name, tag, hint } = label(ch);
+  const { name, tag } = label(ch);
   const on = isCurrent(ch);
-  const el = h('button', { className: 'ch' + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : '') + (isDead(ch) ? ' dead' : ''), title: hint ? `${name}\n${hint}` : name, onclick: () => choose(ch) }, logo(ch), h('span', {}, name), tag && h('em', {}, tag), on && eq(),
+  const el = h('button', { className: 'ch' + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : '') + (isDead(ch) ? ' dead' : ''), onclick: () => choose(ch) }, logo(ch), h('span', {}, name, h('small')), tag && h('em', {}, tag), on && eq(),
     // Da tastiera la stessa azione è nel menù contestuale.
     h('i', { className: 'star', ariaHidden: 'true', title: 'Preferito', onclick: e => { e.stopPropagation(); favorite(ch); } }, icon('star')));
   el.channel = ch;
   el.style.setProperty('--i', Math.min(i, 14));
   el.dataset.key = keyOf(ch);
+  airRow(el);
   return el;
 }
 const eq = () => h('div', { className: 'eq' }, h('i'), h('i'), h('i'));
@@ -118,6 +142,7 @@ async function reload() {
   const on = lists.all.filter(l => l.enabled).length;
   $('summary').replaceChildren(`${channels.length.toLocaleString('it')} canali`, h('br'), h('small', {}, on === 1 ? '1 lista attiva' : `${on} liste attive`));
   if (!player.channel) cover('empty'); else sourceButton();
+  guideSoon();
 }
 lists.onchange = () => reload().catch(toast);
 $('tabs').onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; draw(); } };
@@ -238,6 +263,7 @@ function contextMenu(e) {
     onVideo && !document.body.classList.contains('full') && item(document.body.classList.contains('fill') ? 'Riduci nella finestra' : 'Riempi la finestra', () => fillWindow()),
     onVideo && item(before ? 'Finestra normale' : 'Mini player', () => mini()),
     onVideo && item(document.body.classList.contains('full') ? 'Esci da schermo intero' : 'Schermo intero', () => full()),
+    rec.on ? item('Ferma la registrazione', () => record()) : !ch.peer && !videoLink(ch.url) && item('Registra', () => record(ch, air(ch).now?.title)),
     boot.vlc && !ch.peer && !videoLink(ch.url) && item('Apri in VLC', () => vlc(ch)),
     ...sourceList(box, ch),
   ].filter(Boolean));
@@ -291,12 +317,19 @@ function cover(state, info) {
     !some && h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: () => openSettings('Liste') }, lists.all.length ? 'Gestisci le liste' : 'Aggiungi una lista'))));
 }
 
+function nowInfo(state = screen.dataset.state) {
+  const it = air(player.channel), playing = state === 'on' && player.playing;
+  $('now-info').textContent = state === 'loading' ? 'Collegamento…' : state === 'error' ? 'Non disponibile' : !playing ? room.active ? 'In pausa per tutti' : 'In pausa'
+    : it.now ? `${it.now.title} · fino alle ${hour(it.now.stop)}${it.next ? ` · poi ${it.next.title}` : ''}` : 'In riproduzione';
+  $('now').disabled = !it.now && !it.next;
+  $('now').title = airing(it);
+}
 player.onstate = (state, info, gone) => {
   if (sourceState(state, gone)) return;
   const ch = player.channel, { name } = label(ch);
   cover(state, info);
   $('now-name').textContent = name;
-  $('now-info').textContent = state === 'loading' ? 'Collegamento…' : state === 'error' ? 'Non disponibile' : player.playing ? 'In riproduzione' : room.active ? 'In pausa per entrambi' : 'In pausa';
+  nowInfo(state);
   const pic = player.playing && state !== 'error' ? 'pause' : 'play';
   if ($('play').dataset.pic !== pic) { $('play').dataset.pic = pic; $('play').replaceChildren(icon(pic, 'pop')); $('play').ariaLabel = pic === 'play' ? 'Riproduci' : 'Pausa'; }
   for (const el of menu.querySelectorAll('.ch')) {
@@ -416,6 +449,8 @@ $('side-toggle').onclick = () => side(!prefs.narrow);
 $('play').onclick = playPause;
 $('star').onclick = () => favorite();
 $('vlc').onclick = () => vlc();
+const recordNow = () => record(player.channel, player.channel && air(player.channel).now?.title);
+$('rec').onclick = recordNow;
 $('full').onclick = () => full();
 $('mute').onclick = () => { volume(prefs.volume || 0.5, !prefs.muted); save(); };
 $('volume').oninput = e => { volume(+e.target.value, false); save(); };
@@ -456,12 +491,16 @@ setInterval(async () => {
   cursor = at;
   if (x >= p.x && y >= p.y && x < p.x + z.width && y < p.y + z.height) wake();
 }, 300);
-$('stage').onpointerdown = $('sources').ontoggle = $('context').ontoggle = wake;
+$('stage').onpointerdown = $('sources').ontoggle = $('guide').ontoggle = $('context').ontoggle = wake;
 
 // ---- Finestra e tastiera ----
 $('w-min').onclick = () => win.minimize();
 $('w-max').onclick = () => win.toggleMaximize();
-$('w-close').onclick = () => win.close();
+let closing = 0;
+$('w-close').onclick = () => {
+  if (rec.on && Date.now() - closing > 4000) { closing = Date.now(); return toast('Stai registrando: premi di nuovo per fermare e chiudere'); }
+  win.close();
+};
 addEventListener('contextmenu', e => { if (!e.target.matches('input:not([type=range])')) { e.preventDefault(); contextMenu(e); } });
 addEventListener('keydown', e => {
   wake();
@@ -475,7 +514,7 @@ addEventListener('keydown', e => {
   const popup = document.querySelector(':popover-open');
   if (popup) {
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...popup.querySelectorAll('button')];
-    if (by) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + by) % all.length).focus(); }
+    if (by && all.length) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + by) % all.length).focus(); }
     return;
   }
   if (e.key === 'Escape') {
@@ -487,7 +526,7 @@ addEventListener('keydown', e => {
   }
   if (e.target.matches('input:not([type=range])')) return;
   if (e.key === ' ' && e.target.matches('button:focus-visible')) return;
-  const run = { ' ': playPause, f: () => full(), t: () => fillWindow(), l: () => document.body.classList.contains('fill') || side(!prefs.narrow), d: toLive, p: () => mini(), m: () => $('mute').click(), s: favorite, g: () => toggle(), ArrowUp: () => { volume(prefs.volume + 0.05, false); save(); }, ArrowDown: () => { volume(prefs.volume - 0.05, false); save(); }, PageUp: () => step(-1), PageDown: () => step(1) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  const run = { ' ': playPause, f: () => full(), t: () => fillWindow(), l: () => document.body.classList.contains('fill') || side(!prefs.narrow), d: toLive, p: () => mini(), r: recordNow, m: () => $('mute').click(), s: favorite, g: () => toggle(), ArrowUp: () => { volume(prefs.volume + 0.05, false); save(); }, ArrowDown: () => { volume(prefs.volume - 0.05, false); save(); }, PageUp: () => step(-1), PageDown: () => step(1) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (run) { e.preventDefault(); run(); }
 });
 
@@ -504,6 +543,7 @@ applySettings();
 volume();
 side();
 await reload();
+guide(false);
 // Le versioni fino alla 0.1.6 salvavano anche i canali ricevuti nella stanza.
 if ([prefs.last, ...prefs.recents, ...prefs.favorites].some(isBorrowed)) {
   for (const k of ['recents', 'favorites']) prefs[k] = prefs[k].filter(c => !isBorrowed(c));

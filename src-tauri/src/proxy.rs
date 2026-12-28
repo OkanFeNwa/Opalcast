@@ -24,11 +24,11 @@ pub struct Proxy {
 
 #[derive(Clone, Deserialize)]
 pub struct Source {
-    u: String,
+    pub u: String,
     #[serde(default)]
-    a: String,
+    pub a: String,
     #[serde(default)]
-    r: String,
+    pub r: String,
 }
 
 pub fn is_public(ip: IpAddr) -> bool {
@@ -89,15 +89,19 @@ impl Proxy {
     }
 
     pub async fn download(&self, url: &str) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&self.bytes(url, 64 << 20).await?).into_owned())
+    }
+
+    pub async fn bytes(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
         let mut res = self.any.get(url).timeout(Duration::from_secs(60)).send().await.and_then(|r| r.error_for_status()).map_err(explain)?;
         let mut body = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(explain)? {
             body.extend_from_slice(&chunk);
-            if body.len() > 64 << 20 {
+            if body.len() > max {
                 return Err("La lista è troppo grande".into());
             }
         }
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        Ok(body)
     }
 
     /// Titolo di un video e, per i link brevi di TikTok, indirizzo completo.
@@ -127,7 +131,7 @@ impl Proxy {
         Ok((full, title.await.unwrap_or_default()))
     }
 
-    async fn fetch(&self, src: &Source, peer: bool, range: Option<&str>) -> Result<reqwest::Response, String> {
+    pub async fn fetch(&self, src: &Source, peer: bool, range: Option<&str>) -> Result<reqwest::Response, String> {
         let url = Url::parse(&src.u).map_err(|_| "Indirizzo non valido")?;
         if !matches!(url.scheme(), "http" | "https") || (peer && !is_public_url(&url)) {
             return Err("Indirizzo non consentito".into());
@@ -162,7 +166,7 @@ async fn embed_page() -> Response {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CONTENT_SECURITY_POLICY, EMBED_CSP), (header::REFERRER_POLICY, "strict-origin-when-cross-origin")], include_str!("embed.html")).into_response()
 }
 
-fn kind(head: &[u8]) -> &'static str {
+pub fn kind(head: &[u8]) -> &'static str {
     if is_playlist(head) { "hls" }
     else if head.first() == Some(&0x47) && head.get(188).is_none_or(|b| *b == 0x47) { "ts" }
     else if head.starts_with(b"FLV") { "flv" }
@@ -173,7 +177,7 @@ fn is_playlist(head: &[u8]) -> bool {
     head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head).starts_with(b"#EXTM3U")
 }
 
-fn explain(e: reqwest::Error) -> String {
+pub fn explain(e: reqwest::Error) -> String {
     match e.status() {
         Some(s) => format!("Il server ha risposto {}", s.as_u16()),
         None if e.is_timeout() => "Il server non risponde".into(),

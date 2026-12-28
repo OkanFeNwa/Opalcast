@@ -1,11 +1,12 @@
 import { $, boot, defaults, h, icon, invoke, prefs, save, toast } from './core.js';
 import { parseLinks } from './names.js';
 import { limitQuality } from './player.js';
+import { rec } from './record.js';
 
 const win = window.__TAURI__.window.getCurrentWindow();
 const box = $('settings');
 const s = prefs.settings;
-export const lists = { all: boot.lists, onchange() {} };
+export const lists = { all: boot.lists, onchange() {}, /** Riscarica la guida e dice quanti canali ce l'hanno. */ async onguide() { return 0; } };
 let tab = 'Liste';
 
 export function applySettings() {
@@ -43,6 +44,7 @@ function sure(text, work, b = h('button', { className: 'btn bad' }, text)) {
 let found = null, downloading = null;
 const download = () => downloading ??= invoke('check_update', { download: true }).catch(e => { downloading = null; throw e; });
 async function update() {
+  if (rec.on) return toast('Ferma prima la registrazione');
   const b = $('update'), text = b.textContent;
   b.disabled = true; b.textContent = 'Scarico…';
   try { await download(); await invoke('install_update'); } catch (e) { toast(e); }
@@ -103,6 +105,17 @@ async function addAll(found) {
   if (bad.length) toast(bad.length > 2 ? `${bad.slice(0, 2).join(' · ')} e altre ${bad.length - 2}` : bad.join(' · '));
 }
 
+async function importData() {
+  const got = await invoke('import_data');
+  if (!got) return;
+  const have = new Set(prefs.favorites.map(c => c.url)), fresh = got.favorites.filter(c => !have.has(c.url));
+  prefs.favorites.push(...fresh);
+  save();
+  setLists(got.lists);
+  toast(`Importati: ${got.added} liste e ${fresh.length} preferiti`);
+  if (got.failed.length) toast(got.failed.slice(0, 2).join(' · ') + (got.failed.length > 2 ? ` e altre ${got.failed.length - 2}` : ''));
+}
+
 const panes = {
   Liste() {
     const url = h('input', { className: 'field', placeholder: 'Link della lista (https://…), anche più di uno', ariaLabel: 'Link della lista', spellcheck: false, onpaste: e => {
@@ -120,12 +133,18 @@ const panes = {
     };
     const go = button('Aggiungi', () => run(go, 'add_list', { url: url.value, name: name.value }), 'main');
     const file = button('Da file…', () => run(file, 'add_file', { name: name.value }));
+    const again = button('Aggiorna', async () => {
+      again.disabled = true; again.textContent = 'Scarico…';
+      try { toast(`Guida TV: programma in onda per ${(await lists.onguide()).toLocaleString('it')} canali`); } catch (e) { toast(e); }
+      again.disabled = false; again.textContent = 'Aggiorna';
+    });
     // Con le graffe: un gestore che restituisce false blocca il tasto.
     url.onkeydown = name.onkeydown = e => { if (e.key === 'Enter') go.click(); };
     return [
       sw('autoRefresh', "Aggiorna le liste all'avvio", 'Gli indirizzi dei canali cambiano spesso.'),
       h('div', { className: 'add' }, url, name, go, file),
       lists.all.length ? listTable() : h('p', { className: 'note' }, 'Nessuna lista. Aggiungi un link o un file .m3u.'),
+      opt('Guida TV', 'Quasi tutte le liste indicano la propria. Qui puoi aggiungerne una (XMLTV).', h('input', { className: 'field', value: s.epg, placeholder: 'https://… (facoltativo)', ariaLabel: 'Link della guida TV', spellcheck: false, onchange: e => change('epg', e.target.value.trim()) }), again),
     ];
   },
   Riproduzione: () => [
@@ -133,6 +152,7 @@ const panes = {
     seg('buffer', 'Memoria di riserva', 'Più alta riduce i blocchi ma aumenta il ritardo. Vale dal prossimo canale.', { Bassa: 'basso', Normale: 'normal', Alta: 'alto' }),
     seg('quality', 'Qualità massima', 'Limitala se la connessione è lenta.', { Auto: 0, '1080p': 1080, '720p': 720, '480p': 480 }),
     sw('subs', 'Sottotitoli', 'Quando il canale li trasmette. Vale dal prossimo canale.'),
+    opt('Registrazioni', 'Si salvano nella cartella Video, una alla volta. Usano un secondo collegamento: alcuni abbonamenti ne permettono uno solo.', button('Apri', () => invoke('open_link', { what: 'records' }).catch(toast))),
     opt('VLC', boot.vlc ? 'Trovato: puoi aprirci i canali che qui non funzionano.' : 'Non trovato: serve per i canali con formati più vecchi.', !boot.vlc && button('Scarica', () => invoke('open_link', { what: 'vlc' }))),
   ],
   Aspetto() {
@@ -146,16 +166,25 @@ const panes = {
     ];
   },
   Stanza: () => [
-    opt('Il tuo nome', "Lo vede l'altra persona nella stanza.", h('input', { className: 'field', value: s.name, placeholder: 'Ospite', ariaLabel: 'Il tuo nome', maxLength: 24, onchange: e => change('name', e.target.value.trim()) })),
-    h('p', { style: 'margin-top:12px' }, h('small', {}, "Il collegamento è diretto e cifrato. Passano solo comandi, posizione e indirizzo del canale: ognuno riceve il video dalla propria connessione.")),
+    opt('Il tuo nome', "Lo vedono gli altri nella stanza.", h('input', { className: 'field', value: s.name, placeholder: 'Ospite', ariaLabel: 'Il tuo nome', maxLength: 24, onchange: e => change('name', e.target.value.trim()) })),
+    h('p', { style: 'margin-top:12px' }, h('small', {}, "Il collegamento è diretto e cifrato. Passano solo comandi, messaggi, posizione e indirizzo del canale: ognuno riceve il video dalla propria connessione.")),
   ],
-  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Mini player': 'P', 'Riempi la finestra': 'T', 'Esci da schermo intero o finestra piena': 'Esc', 'Mostra o nascondi il menù': 'L', Muto: 'M', 'Torna in diretta': 'D', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
-  Dati: () => [
+  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Mini player': 'P', 'Riempi la finestra': 'T', 'Esci da schermo intero o finestra piena': 'Esc', 'Mostra o nascondi il menù': 'L', Muto: 'M', 'Torna in diretta': 'D', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', Registra: 'R', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
+  Dati() {
+    const load = button('Importa…', async () => {
+      load.disabled = true;
+      try { await importData(); } catch (e) { toast(e); }
+      load.disabled = false;
+    });
+    return [
     opt('Recenti', `${prefs.recents.length} canali`, sure('Svuota', () => { prefs.recents = []; save(); lists.onchange(); draw(); })),
     opt('Preferiti', `${prefs.favorites.length} canali`, sure('Svuota', () => { prefs.favorites = []; save(); lists.onchange(); draw(); })),
     opt('Impostazioni', 'Liste e preferiti restano.', sure('Ripristina', () => { Object.assign(s, defaults, { name: s.name }); save(); applySettings(); limitQuality(); draw(); })),
+    opt('Esporta liste e preferiti', 'Per portarli su un altro PC. Il file contiene i link delle liste: se hanno le tue credenziali, non condividerlo.', button('Esporta…', () => invoke('export_data', { favorites: prefs.favorites }).then(done => done && toast('Esportazione salvata'), toast))),
+    opt('Importa', 'Aggiunge quello che manca, senza togliere niente.', load),
     opt('Cartella dei dati', 'Liste e preferenze restano solo su questo PC.', button('Apri', () => invoke('open_link', { what: 'data' }).catch(toast))),
-  ],
+    ];
+  },
   Informazioni() {
     const check = button('Controlla ora', async () => {
       check.disabled = true;

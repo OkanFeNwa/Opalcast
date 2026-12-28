@@ -6,6 +6,8 @@ pub struct Channel {
     pub name: String,
     pub url: String,
     pub logo: String,
+    /// Codice del canale nella guida TV.
+    pub tvg: String,
     pub groups: Vec<String>,
     pub ua: String,
     pub referer: String,
@@ -55,6 +57,18 @@ pub fn parse(text: &str) -> Result<Vec<Channel>, String> {
     Ok(out)
 }
 
+/// Indirizzi delle guide TV dichiarati dalla lista.
+pub fn guides(text: &str) -> Vec<String> {
+    let head = text.trim_start_matches('\u{feff}').lines().next().filter(|l| l.starts_with("#EXTM3U")).unwrap_or("");
+    let mut out: Vec<String> = Vec::new();
+    for part in head.split("tvg-url=\"").skip(1).chain(head.split("url-tvg=\"").skip(1)) {
+        for url in part.split('"').next().unwrap_or("").split(',').map(str::trim) {
+            if is_http(url) && !out.iter().any(|u| u == url) { out.push(url.into()); }
+        }
+    }
+    out
+}
+
 fn extinf(info: &str) -> Channel {
     let mut quoted = false;
     let comma = info
@@ -74,6 +88,7 @@ fn extinf(info: &str) -> Channel {
         let value = &rest[..end];
         match key {
             "tvg-logo" if is_http(value) => ch.logo = value.to_string(),
+            "tvg-id" => ch.tvg = value.trim().to_string(),
             "group-title" => ch.groups = groups(value),
             "tvg-name" if ch.name.is_empty() => ch.name = value.to_string(),
             _ => set_header(&mut ch, key, value),
@@ -113,6 +128,9 @@ mod tests {
         assert_eq!((ch[1].name.as_str(), ch[1].url.as_str()), ("Due", "http://x/2"));
         assert_eq!((ch[1].referer.as_str(), ch[1].ua.as_str()), ("https://r/", "K"));
         assert_eq!(ch[1].groups, ["Sport"]);
+        assert_eq!(ch[1].tvg, "a,b");
+        assert_eq!(guides("\u{feff}#EXTM3U x-tvg-url=\"https://a/1.xml, https://a/2.xml\" url-tvg=\"https://a/3.xml\"\n"), ["https://a/1.xml", "https://a/2.xml", "https://a/3.xml"]);
+        assert!(guides(list).is_empty());
     }
 
     #[test]

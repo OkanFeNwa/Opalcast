@@ -1,6 +1,7 @@
-//! Stanza a due persone su iroh (connessione diretta cifrata).
-//! Chi crea la stanza ordina i comandi; entrambi applicano solo lo stato che lui diffonde.
+//! Stanza su iroh (connessioni dirette cifrate). Ognuno è collegato solo a chi la crea.
+//! Chi crea la stanza ordina i comandi; tutti applicano solo lo stato che lui diffonde.
 use crate::{m3u::{Channel, is_http}, proxy::is_public_url};
+use futures_util::future::{join_all, select_all};
 use iroh::{Endpoint, EndpointId, endpoint::{Connection, RecvStream, SendStream, presets}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{future::Future, sync::Arc, time::Duration};
@@ -11,6 +12,10 @@ const PREFIX: &str = "opal-";
 const MAX_MSG: usize = 64 << 10;
 const SILENCE: Duration = Duration::from_secs(12);
 const RETRY_FOR: Duration = Duration::from_secs(90);
+/// Persone oltre a chi ha creato la stanza.
+const MAX_GUESTS: usize = 11;
+/// Le copie fino alla 0.1.7 valgono 0: chiudono il collegamento se ricevono un messaggio che non conoscono.
+const VERSION: u8 = 1;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shared {
@@ -19,6 +24,25 @@ pub struct Shared {
     pub playing: bool,
     /// Vero se l'ultima azione è di chi ha creato la stanza.
     pub by_host: bool,
+    /// Chi ha fatto l'ultima azione.
+    #[serde(default)]
+    pub by: u32,
+}
+
+/// `id` è 0 per chi ha creato la stanza. I nomi possono essere uguali.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: u32,
+    pub name: String,
+}
+
+/// Messaggio o reazione. Il mittente lo scrive chi ospita, mai chi invia.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub from: Person,
+    pub text: String,
+    pub reaction: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,21 +62,25 @@ pub struct Report {
 
 #[derive(Serialize, Deserialize)]
 enum Msg {
-    Hello { secret: String, name: String },
-    Welcome { name: String, state: Shared },
+    Hello { secret: String, name: String, #[serde(default)] v: u8 },
+    Welcome { name: String, state: Shared, #[serde(default)] v: u8, #[serde(default)] you: u32, #[serde(default)] people: Vec<Person> },
     Full,
     Action(Action),
     State(Shared),
     Report(Report),
     Ping,
     Bye,
+    // Da qui in poi solo a chi ha almeno la versione 1.
+    People(Vec<Person>),
+    Line(Line),
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "lowercase")]
 pub enum Event {
-    /// Nome dell'altra persona, o niente se non è collegata.
-    Peer(Option<String>),
+    /// Tutti i presenti. Vuoto se si è perso il collegamento con chi ospita.
+    People { me: u32, people: Vec<Person>, chat: bool },
+    Line(Line),
     State(Shared),
     Report(Report),
     Closed(String),
@@ -62,6 +90,7 @@ type Emit = Arc<dyn Fn(Event) + Send + Sync>;
 
 enum Cmd {
     Action(Action),
+    Line(Line),
     Report(Report),
     Leave,
 }
@@ -73,6 +102,9 @@ pub struct Room {
 impl Room {
     pub fn action(&self, a: Action) {
         let _ = self.tx.send(Cmd::Action(a));
+    }
+    pub fn say(&self, text: String, reaction: bool) {
+        let _ = self.tx.send(Cmd::Line(Line { text, reaction, ..Default::default() }));
     }
     pub fn report(&self, r: Report) {
         let _ = self.tx.send(Cmd::Report(r));
@@ -91,7 +123,7 @@ pub async fn create(name: String, channel: Option<Channel>, playing: bool, emit:
     let secret = rand::random::<[u8; 16]>();
     let invite = format!("{PREFIX}{}", data_encoding::BASE32_NOPAD.encode(&[ep.id().as_bytes().as_slice(), &secret].concat()).to_lowercase());
     let (tx, rx) = mpsc::unbounded_channel();
-    let state = Shared { seq: 1, channel, playing, by_host: true };
+    let state = Shared { seq: 1, channel, playing, by_host: true, by: 0 };
     tokio::spawn(host(ep, data_encoding::HEXLOWER.encode(&secret), clean_name(&name), state, rx, emit));
     Ok((Room { tx }, invite))
 }
@@ -129,10 +161,21 @@ fn clean_name(name: &str) -> String {
     if name.is_empty() { "Ospite".into() } else { name }
 }
 
+fn clean_line(mut line: Line) -> Option<Line> {
+    // Niente caratteri di controllo né quelli che invertono il verso del testo.
+    line.text = line.text.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).take(if line.reaction { 8 } else { 500 }).collect::<String>().trim().into();
+    line.from.name = clean_name(&line.from.name);
+    (!line.text.is_empty()).then_some(line)
+}
+
+fn clean_people(people: Vec<Person>) -> Vec<Person> {
+    people.into_iter().take(MAX_GUESTS + 1).map(|p| Person { name: clean_name(&p.name), ..p }).collect()
+}
+
 /// Un canale ricevuto dall'altra persona non è fidato. Il logo si scarta: lo caricherebbe
 /// direttamente l'interfaccia, senza i controlli del proxy.
 fn clean_channel(c: Channel) -> Option<Channel> {
-    accept_channel(&c).then(|| Channel { logo: String::new(), ..c })
+    accept_channel(&c).then(|| Channel { logo: String::new(), tvg: String::new(), ..c })
 }
 
 fn accept_channel(c: &Channel) -> bool {
@@ -144,6 +187,8 @@ fn clean_state(mut s: Shared) -> Option<Shared> {
     if let Some(c) = s.channel.take() {
         s.channel = Some(clean_channel(c)?);
     }
+    // Le versioni vecchie avevano un solo ospite e non dicevano chi fosse.
+    if !s.by_host && s.by == 0 { s.by = 1; }
     Some(s)
 }
 
@@ -174,19 +219,33 @@ struct Link {
     conn: Connection,
     out: SendStream,
     rx: mpsc::Receiver<Msg>,
-    name: String,
+    /// Dall'altra parte: per chi ospita è l'ospite, per l'ospite è chi ospita.
+    person: Person,
+    v: u8,
     state: Shared,
+    /// Quello che serve solo all'ospite: chi è lui e chi c'è.
+    me: u32,
+    people: Vec<Person>,
+    /// Messaggi ricevuti nell'intervallo in corso.
+    said: (Instant, u8),
 }
 
 impl Link {
-    fn new(conn: Connection, out: SendStream, mut input: RecvStream, name: String, state: Shared) -> Self {
+    fn new(conn: Connection, out: SendStream, mut input: RecvStream, name: &str, v: u8) -> Self {
         let (tx, rx) = mpsc::channel(32);
         tokio::spawn(async move {
             while let Ok(Ok(msg)) = timeout(SILENCE, recv::<Msg>(&mut input)).await {
                 if tx.send(msg).await.is_err() { break }
             }
         });
-        Self { conn, out, rx, name, state }
+        Self { conn, out, rx, person: Person { id: 0, name: clean_name(name) }, v, state: Shared::default(), me: 0, people: vec![], said: (Instant::now(), 0) }
+    }
+
+    /// Al massimo 15 messaggi ogni 5 secondi.
+    fn may_speak(&mut self) -> bool {
+        if self.said.0.elapsed() > Duration::from_secs(5) { self.said = (Instant::now(), 0); }
+        self.said.1 = self.said.1.saturating_add(1);
+        self.said.1 <= 15
     }
 }
 
@@ -204,13 +263,40 @@ async fn tell(link: &mut Option<Link>, msg: Msg) -> bool {
     }
 }
 
-async fn say_goodbye(mut link: Option<Link>, ep: Endpoint) {
-    if tell(&mut link, Msg::Bye).await && let Some(l) = &mut link {
-        let _ = l.out.finish();
-        let _ = timeout(Duration::from_secs(2), l.out.stopped()).await;
-        l.conn.close(0u32.into(), b"");
+/// Primo messaggio tra tutti i collegamenti, con la posizione di chi l'ha mandato.
+async fn next_of(links: &mut [Link]) -> (usize, Option<Msg>) {
+    if links.is_empty() { return std::future::pending().await }
+    let (msg, i, _) = select_all(links.iter_mut().map(|l| Box::pin(l.rx.recv()))).await;
+    (i, msg)
+}
+
+/// Manda a tutti insieme e toglie chi non risponde. Vero se qualcuno è caduto.
+async fn broadcast(links: &mut Vec<Link>, msg: &Msg) -> bool {
+    let new = matches!(msg, Msg::People(_) | Msg::Line(_));
+    let sent = join_all(links.iter_mut().map(|l| async { new && l.v == 0 || send(&mut l.out, msg).await.is_ok() })).await;
+    let (before, mut sent) = (links.len(), sent.into_iter());
+    links.retain(|_| sent.next().unwrap_or(false));
+    links.len() < before
+}
+
+fn everyone(name: &str, links: &[Link]) -> Vec<Person> {
+    std::iter::once(Person { id: 0, name: name.into() }).chain(links.iter().map(|l| l.person.clone())).collect()
+}
+
+async fn tell_people(name: &str, links: &mut Vec<Link>, emit: &Emit) {
+    loop {
+        let people = everyone(name, links);
+        emit(Event::People { me: 0, people: people.clone(), chat: true });
+        if !broadcast(links, &Msg::People(people)).await { return }
     }
-    ep.close().await;
+}
+
+async fn goodbye(mut link: Link) {
+    if send(&mut link.out, &Msg::Bye).await.is_ok() {
+        let _ = link.out.finish();
+        let _ = timeout(Duration::from_secs(2), link.out.stopped()).await;
+        link.conn.close(0u32.into(), b"");
+    }
 }
 
 async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut cmds: mpsc::UnboundedReceiver<Cmd>, emit: Emit) {
@@ -224,8 +310,8 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
                     let conn = incoming.await.ok()?;
                     let (out, mut input) = conn.accept_bi().await.ok()?;
                     match recv(&mut input).await.ok()? {
-                        Msg::Hello { secret: s, name } if s == secret => {
-                            door.send(Link::new(conn, out, input, clean_name(&name), Shared::default())).await.ok()
+                        Msg::Hello { secret: s, name, v } if s == secret => {
+                            door.send(Link::new(conn, out, input, &name, v)).await.ok()
                         }
                         _ => None,
                     }
@@ -233,62 +319,82 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
             }
         }
     });
-    let mut link: Option<Link> = None;
+    let mut links: Vec<Link> = Vec::new();
+    let mut last_id = 0;
     let mut ping = tokio::time::interval(Duration::from_secs(3));
     emit(Event::State(state.clone()));
+    emit(Event::People { me: 0, people: everyone(&name, &links), chat: true });
     loop {
+        let mut lost = false;
         let action = tokio::select! {
             cmd = cmds.recv() => match cmd {
-                Some(Cmd::Action(a)) => Some((a, true)),
-                Some(Cmd::Report(r)) => {
-                    if !tell(&mut link, Msg::Report(r)).await { drop_link(&mut link, &emit) }
+                Some(Cmd::Action(a)) => Some((a, 0)),
+                Some(Cmd::Report(r)) => { lost = broadcast(&mut links, &Msg::Report(r)).await; None }
+                Some(Cmd::Line(l)) => {
+                    if let Some(l) = clean_line(Line { from: Person { id: 0, name: name.clone() }, ..l }) {
+                        emit(Event::Line(l.clone()));
+                        lost = broadcast(&mut links, &Msg::Line(l)).await;
+                    }
                     None
                 }
-                Some(Cmd::Leave) | None => return say_goodbye(link, ep).await,
+                Some(Cmd::Leave) | None => {
+                    join_all(links.into_iter().map(goodbye)).await;
+                    return ep.close().await;
+                }
             },
             Some(mut new) = arrivals.recv() => {
                 // Chi rientra dopo una caduta ha la stessa identità e sostituisce il vecchio collegamento.
-                if link.as_ref().is_some_and(|l| l.conn.remote_id() != new.conn.remote_id()) {
+                let old = links.iter().position(|l| l.conn.remote_id() == new.conn.remote_id());
+                if old.is_none() && links.len() >= MAX_GUESTS {
                     tokio::spawn(async move {
                         let _ = send(&mut new.out, &Msg::Full).await;
                         let _ = new.out.finish();
                         let _ = timeout(Duration::from_secs(3), new.conn.closed()).await;
                     });
-                } else if send(&mut new.out, &Msg::Welcome { name: name.clone(), state: state.clone() }).await.is_ok() {
-                    emit(Event::Peer(Some(new.name.clone())));
-                    link = Some(new);
+                } else {
+                    new.person.id = match old {
+                        Some(i) => links.remove(i).person.id,
+                        None => { last_id += 1; last_id }
+                    };
+                    let mut people = everyone(&name, &links);
+                    people.push(new.person.clone());
+                    let welcome = Msg::Welcome { name: name.clone(), state: state.clone(), v: VERSION, you: new.person.id, people };
+                    if send(&mut new.out, &welcome).await.is_ok() { links.push(new); }
+                    lost = true;
                 }
                 None
             }
-            msg = next(&mut link) => match msg {
-                Some(Msg::Action(a)) => Some((a, false)),
-                Some(Msg::Bye) | None => { drop_link(&mut link, &emit); None }
+            (i, msg) = next_of(&mut links) => match msg {
+                Some(Msg::Action(a)) => Some((a, links[i].person.id)),
+                Some(Msg::Line(l)) => {
+                    if links[i].may_speak() && let Some(l) = clean_line(Line { from: links[i].person.clone(), ..l }) {
+                        emit(Event::Line(l.clone()));
+                        lost = broadcast(&mut links, &Msg::Line(l)).await;
+                    }
+                    None
+                }
+                Some(Msg::Bye) | None => { links.remove(i); lost = true; None }
                 Some(_) => None,
             },
-            _ = ping.tick() => {
-                if !tell(&mut link, Msg::Ping).await { drop_link(&mut link, &emit) }
-                None
-            }
+            _ = ping.tick() => { lost = broadcast(&mut links, &Msg::Ping).await; None }
         };
-        let Some((action, by_host)) = action else { continue };
-        match action {
-            Action::Channel(c) => {
-                let Some(c) = (if by_host { Some(c) } else { clean_channel(c) }) else { continue };
-                state.channel = Some(c);
-                state.playing = true;
+        if let Some((action, by)) = action {
+            let changed = match action {
+                Action::Channel(c) => (if by == 0 { Some(c) } else { clean_channel(c) }).map(|c| {
+                    state.channel = Some(c);
+                    state.playing = true;
+                }).is_some(),
+                Action::Playing(p) => { state.playing = p; true }
+            };
+            if changed {
+                state.seq += 1;
+                (state.by, state.by_host) = (by, by == 0);
+                emit(Event::State(state.clone()));
+                lost = broadcast(&mut links, &Msg::State(state.clone())).await;
             }
-            Action::Playing(p) => state.playing = p,
         }
-        state.seq += 1;
-        state.by_host = by_host;
-        emit(Event::State(state.clone()));
-        if !tell(&mut link, Msg::State(state.clone())).await { drop_link(&mut link, &emit) }
+        if lost { tell_people(&name, &mut links, &emit).await; }
     }
-}
-
-fn drop_link(link: &mut Option<Link>, emit: &Emit) {
-    *link = None;
-    emit(Event::Peer(None));
 }
 
 struct Hello {
@@ -302,9 +408,16 @@ impl Hello {
         let work: std::pin::Pin<Box<dyn Future<Output = Option<Result<Link, String>>> + Send + '_>> = Box::pin(async {
             let conn = ep.connect(self.id, ALPN).await.ok()?;
             let (mut out, mut input) = conn.open_bi().await.ok()?;
-            send(&mut out, &Msg::Hello { secret: self.secret.clone(), name: self.name.clone() }).await.ok()?;
+            send(&mut out, &Msg::Hello { secret: self.secret.clone(), name: self.name.clone(), v: VERSION }).await.ok()?;
             Some(match recv(&mut input).await.ok()? {
-                Msg::Welcome { name, state } => Ok(Link::new(conn, out, input, clean_name(&name), state)),
+                Msg::Welcome { name, state, v, you, people } => {
+                    let mut link = Link::new(conn, out, input, &name, v);
+                    link.state = state;
+                    // Una versione vecchia ha un solo ospite: io.
+                    link.me = you.max(1);
+                    link.people = if v == 0 { vec![link.person.clone(), Person { id: 1, name: self.name.clone() }] } else { clean_people(people) };
+                    Ok(link)
+                }
                 Msg::Full => Err("La stanza è già al completo".into()),
                 _ => return None,
             })
@@ -317,20 +430,27 @@ async fn guest(ep: Endpoint, hello: Hello, first: Link, mut cmds: mpsc::Unbounde
     let mut link = Some(first);
     loop {
         if let Some(l) = &link {
-            emit(Event::Peer(Some(l.name.clone())));
+            emit(Event::People { me: l.me, people: l.people.clone(), chat: l.v > 0 });
             if let Some(s) = clean_state(l.state.clone()) { emit(Event::State(s)) }
         }
+        let (me, new) = link.as_ref().map_or((0, false), |l| (l.me, l.v > 0));
         let mut ping = tokio::time::interval(Duration::from_secs(3));
         loop {
             let ok = tokio::select! {
                 cmd = cmds.recv() => match cmd {
                     Some(Cmd::Action(a)) => tell(&mut link, Msg::Action(a)).await,
+                    Some(Cmd::Line(l)) => !new || tell(&mut link, Msg::Line(l)).await,
                     Some(Cmd::Report(_)) => true,
-                    Some(Cmd::Leave) | None => return say_goodbye(link, ep).await,
+                    Some(Cmd::Leave) | None => {
+                        if let Some(l) = link { goodbye(l).await }
+                        return ep.close().await;
+                    }
                 },
                 msg = next(&mut link) => match msg {
                     Some(Msg::State(s)) => { if let Some(s) = clean_state(s) { emit(Event::State(s)) } true }
                     Some(Msg::Report(r)) => { emit(Event::Report(r)); true }
+                    Some(Msg::People(p)) => { emit(Event::People { me, people: clean_people(p), chat: true }); true }
+                    Some(Msg::Line(l)) => { if let Some(l) = clean_line(l) { emit(Event::Line(l)) } true }
                     Some(Msg::Bye) => {
                         ep.close().await;
                         return emit(Event::Closed("La stanza è stata chiusa".into()));
@@ -342,7 +462,7 @@ async fn guest(ep: Endpoint, hello: Hello, first: Link, mut cmds: mpsc::Unbounde
             };
             if !ok { break }
         }
-        emit(Event::Peer(None));
+        emit(Event::People { me, people: vec![], chat: new });
         link = None;
         let lost = Instant::now();
         while link.is_none() {
@@ -401,31 +521,65 @@ mod tests {
         assert_eq!(clean_channel(logo).unwrap().logo, "");
     }
 
+    /// Le copie 0.1.7 mandano e capiscono solo i campi di allora.
+    #[test]
+    fn understands_older_versions() {
+        let Msg::Hello { v, .. } = serde_json::from_str(r#"{"Hello":{"secret":"s","name":"A"}}"#).unwrap() else { panic!() };
+        assert_eq!(v, 0);
+        let Msg::Welcome { v, you, state, .. } = serde_json::from_str(r#"{"Welcome":{"name":"A","state":{"seq":2,"channel":null,"playing":true,"by_host":false}}}"#).unwrap() else { panic!() };
+        assert_eq!((v, you, clean_state(state).unwrap().by), (0, 0, 1));
+    }
+
+    #[test]
+    fn cleans_messages() {
+        let say = |text: &str, reaction| clean_line(Line { text: text.into(), reaction, ..Default::default() }).map(|l| l.text);
+        assert_eq!(say(" ciao\n\u{202e}a ", false).unwrap(), "ciaoa");
+        assert_eq!(say("\n ", false), None);
+        assert_eq!(say(&"x".repeat(900), false).unwrap().len(), 500);
+        assert_eq!(say("❤️", true).unwrap(), "❤️");
+    }
+
     /// Usa internet: cargo test -- --ignored
     #[tokio::test]
     #[ignore]
-    async fn two_people_share_commands() {
-        let (emit_a, mut a) = listener();
-        let (emit_b, mut b) = listener();
+    async fn many_people_share_commands_and_chat() {
+        let ((emit_a, mut a), (emit_b, mut b), (emit_c, mut c)) = (listener(), listener(), listener());
         let (host, invite) = create("Anna".into(), Some(ch("https://example.com/1")), true, emit_a).await.unwrap();
-        let guest = join(&invite, "Marco".into(), emit_b).await.unwrap();
-        until(&mut a, |e| matches!(e, Event::Peer(Some(n)) if n == "Marco")).await;
-        until(&mut b, |e| matches!(e, Event::Peer(Some(n)) if n == "Anna")).await;
+        let count = |n: usize| move |e: &Event| matches!(e, Event::People { people, .. } if people.len() == n);
+        let marco = join(&invite, "Marco".into(), emit_b).await.unwrap();
+        until(&mut a, count(2)).await;
         until(&mut b, |e| matches!(e, Event::State(s) if s.playing && s.channel.is_some())).await;
+        // Due persone con lo stesso nome restano distinte.
+        let other = join(&invite, "Marco".into(), emit_c).await.unwrap();
+        until(&mut a, count(3)).await;
+        until(&mut b, count(3)).await;
+        let Event::People { me, people, .. } = until(&mut c, count(3)).await else { panic!() };
+        assert_eq!((me, people.iter().map(|p| p.id).collect::<Vec<_>>()), (2, vec![0, 1, 2]));
 
-        assert_eq!(join(&invite, "Terzo".into(), listener().0).await.err().unwrap(), "La stanza è già al completo");
         let last = if invite.ends_with('a') { "e" } else { "a" };
         let forged = format!("{}{last}", &invite[..invite.len() - 1]);
         assert!(join(&forged, "Intruso".into(), listener().0).await.is_err());
 
-        guest.action(Action::Playing(false));
-        until(&mut a, |e| matches!(e, Event::State(s) if !s.playing && !s.by_host)).await;
-        until(&mut b, |e| matches!(e, Event::State(s) if !s.playing)).await;
+        marco.action(Action::Playing(false));
+        for rx in [&mut a, &mut b, &mut c] {
+            until(rx, |e| matches!(e, Event::State(s) if !s.playing && s.by == 1 && !s.by_host)).await;
+        }
+        other.say("ciao".into(), false);
+        for rx in [&mut a, &mut b, &mut c] {
+            until(rx, |e| matches!(e, Event::Line(l) if l.text == "ciao" && l.from.id == 2 && l.from.name == "Marco")).await;
+        }
+        host.say("👍".into(), true);
+        until(&mut c, |e| matches!(e, Event::Line(l) if l.reaction && l.from.id == 0)).await;
         host.action(Action::Channel(ch("https://example.com/2")));
         until(&mut b, |e| matches!(e, Event::State(s) if s.playing && s.by_host && s.channel.as_ref().unwrap().url.ends_with('2'))).await;
         host.report(Report { kind: "pdt".into(), at: 5.0, seq: 3 });
         until(&mut b, |e| matches!(e, Event::Report(r) if r.at == 5.0)).await;
+        // Se uno esce gli altri restano.
+        drop(marco);
+        until(&mut c, count(2)).await;
+        host.action(Action::Playing(false));
+        until(&mut c, |e| matches!(e, Event::State(s) if !s.playing && s.by_host)).await;
         drop(host);
-        until(&mut b, |e| matches!(e, Event::Closed(_))).await;
+        until(&mut c, |e| matches!(e, Event::Closed(_))).await;
     }
 }

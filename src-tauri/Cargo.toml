@@ -1,6 +1,6 @@
 [package]
 name = "opalcast"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 license = "MIT"
 description = "Lettore IPTV con visione condivisa"
@@ -26,6 +26,9 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 futures-util = "0.3"
 iroh = "1.7"
 data-encoding = "2"
+aes = "0.9"
+flate2 = "1"
+quick-xml = "0.42"
 rand = "0.9"
 
 [profile.release]

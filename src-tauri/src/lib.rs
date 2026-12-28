@@ -1,16 +1,21 @@
 #[cfg(windows)]
 mod glass;
+mod guide;
 mod m3u;
 mod proxy;
+mod record;
 mod room;
 mod store;
+mod ts;
 mod update;
 
+use guide::{Entry, Guide};
 use m3u::Channel;
 use proxy::{Proxy, Source};
 use room::{Action, Report, Room};
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard}, time::SystemTime};
+use record::{Output, Recorder};
 use store::{List, Listed, Store};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
@@ -22,6 +27,10 @@ struct App {
     store: Mutex<Store>,
     proxy: Proxy,
     room: tokio::sync::Mutex<Option<Room>>,
+    guide: tokio::sync::Mutex<Guide>,
+    /// Ferma la registrazione in corso.
+    recording: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    records: PathBuf,
 }
 
 impl App {
@@ -108,6 +117,94 @@ async fn add_file(handle: AppHandle, app: State<'_, App>, name: String) -> Res<O
     add(&app, name, path.to_string_lossy().into_owned()).await.map(Some)
 }
 
+/// Una lista che viene da un file di esportazione non ha un percorso da rileggere.
+const IMPORTED: &str = "Importata";
+
+#[tauri::command]
+async fn export_data(handle: AppHandle, app: State<'_, App>, favorites: Vec<Channel>) -> Res<bool> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handle.dialog().file().add_filter("Opalcast", &["json"]).set_file_name("Opalcast.json").save_file(move |f| drop(tx.send(f)));
+    let Ok(Some(file)) = rx.await else { return Ok(false) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(&app.store().backup(favorites)).map_err(|e| e.to_string())?;
+    store::write(&path, &bytes).map(|_| true)
+}
+
+/// Aggiunge le liste che mancano e restituisce i preferiti: le preferenze le conserva l'interfaccia.
+#[tauri::command]
+async fn import_data(handle: AppHandle, app: State<'_, App>) -> Res<Option<Value>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handle.dialog().file().add_filter("Opalcast", &["json"]).pick_file(move |f| drop(tx.send(f)));
+    let Ok(Some(file)) = rx.await else { return Ok(None) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let bytes = tokio::task::spawn_blocking(move || std::fs::read(path)).await.map_err(|e| e.to_string())?.map_err(|_| "Impossibile leggere il file")?;
+    let backup = store::read_backup(&bytes)?;
+    let (mut added, mut failed) = (0, Vec::new());
+    for l in backup.lists {
+        let source = if m3u::is_http(&l.url) { l.url.clone() } else { format!("{IMPORTED}: {}", l.name) };
+        if app.store().data.lists.iter().any(|x| x.source == source) { continue }
+        let text = if l.url == source { read_source(&app, &source).await } else { Ok(l.text) };
+        let id = data_encoding::HEXLOWER.encode(&rand::random::<[u8; 8]>());
+        match text.and_then(|t| app.store().put(List { id, name: l.name.clone(), source, enabled: l.enabled, count: 0, updated: now(), added: now() }, &t)) {
+            Ok(()) => added += 1,
+            Err(e) => failed.push(format!("{}: {e}", l.name)),
+        }
+    }
+    let lists = app.store().data.lists.clone();
+    Ok(Some(json!({ "added": added, "failed": failed, "favorites": backup.favorites, "lists": lists })))
+}
+
+/// Programmi in onda e prossimi. Con `load` scarica la guida se manca, è vecchia o le liste sono cambiate.
+#[tauri::command]
+async fn guide(app: State<'_, App>, extra: String, load: bool, force: bool) -> Res<Vec<Entry>> {
+    let mut guide = app.guide.lock().await;
+    let time = now() as i64;
+    if load {
+        let mut urls: Vec<String> = extra.split_whitespace().filter(|u| m3u::is_http(u)).map(String::from).collect();
+        for text in app.store().texts() {
+            for url in guide::wanted(&text) { if !urls.contains(&url) { urls.push(url) } }
+        }
+        if force || !guide.is_fresh(&urls, time) {
+            let new = guide::download(&app.proxy, urls, time).await;
+            // Senza rete resta quella di prima.
+            if !new.entries.is_empty() || new.urls.is_empty() {
+                *guide = new;
+                guide.save(&app.store().dir);
+            }
+        }
+    }
+    Ok(guide.upcoming(time))
+}
+
+#[tauri::command]
+async fn record_start(handle: AppHandle, app: State<'_, App>, source: Source, name: String, quality: u32) -> Res<()> {
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    {
+        let mut slot = app.recording.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|s| !s.is_closed()) { return Err("Stai già registrando un canale".into()) }
+        *slot = Some(stop);
+    }
+    // Se qualcosa va storto qui `stopped` cade e il posto torna libero.
+    let recorder = Recorder::open(app.proxy.clone(), source, quality).await?;
+    let mut out = Output::create(app.records.clone(), &name, recorder.ext)?;
+    tauri::async_runtime::spawn(async move {
+        let tell = handle.clone();
+        let end = tokio::select! {
+            end = recorder.run(&mut out, move |bytes| drop(tell.emit("record", json!({ "bytes": bytes })))) => end,
+            _ = stopped => Ok(()),
+        };
+        let file = out.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let kept = out.finish();
+        let _ = handle.emit("record", json!({ "done": true, "file": kept.then_some(file), "error": end.err() }));
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn record_stop(app: State<App>) {
+    if let Some(stop) = app.recording.lock().unwrap_or_else(|e| e.into_inner()).take() { let _ = stop.send(()); }
+}
+
 #[tauri::command]
 async fn refresh_list(app: State<'_, App>, id: String) -> Res<Vec<List>> {
     let source = app.store().data.lists.iter().find(|l| l.id == id).map(|l| l.source.clone()).ok_or("Lista non trovata")?;
@@ -173,6 +270,10 @@ fn open_link(handle: AppHandle, app: State<App>, what: &str) -> Res<()> {
     let opener = handle.opener();
     match what {
         "data" => opener.open_path(app.store().dir.to_string_lossy(), None::<&str>),
+        "records" => {
+            std::fs::create_dir_all(&app.records).map_err(|e| e.to_string())?;
+            opener.open_path(app.records.to_string_lossy(), None::<&str>)
+        }
         "vlc" => opener.open_url("https://www.videolan.org/vlc/", None::<&str>),
         _ => opener.open_url(env!("CARGO_PKG_REPOSITORY"), None::<&str>),
     }.map_err(|e| e.to_string())
@@ -212,6 +313,12 @@ async fn room_action(app: State<'_, App>, action: Action) -> Res<()> {
 }
 
 #[tauri::command]
+async fn room_say(app: State<'_, App>, text: String, reaction: bool) -> Res<()> {
+    if let Some(room) = &*app.room.lock().await { room.say(text, reaction) }
+    Ok(())
+}
+
+#[tauri::command]
 async fn room_report(app: State<'_, App>, report: Report) -> Res<()> {
     if let Some(room) = &*app.room.lock().await { room.report(report) }
     Ok(())
@@ -235,11 +342,14 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Ready::default())
         .setup(move |app| {
-            let dir = match custom_dir {
-                Some(dir) => dir,
-                None => app.path().app_data_dir()?,
+            let (dir, records) = match custom_dir {
+                Some(dir) => (dir.clone(), dir.join("registrazioni")),
+                None => (app.path().app_data_dir()?, app.path().video_dir().or_else(|_| app.path().app_data_dir())?.join("Opalcast")),
             };
             app.manage(App {
+                guide: tokio::sync::Mutex::new(Guide::load(&dir)),
+                recording: Default::default(),
+                records,
                 store: Mutex::new(Store::open(dir)?),
                 proxy: tauri::async_runtime::block_on(Proxy::start())?,
                 room: Default::default(),
@@ -252,7 +362,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, channels, save_prefs, add_list, add_file, refresh_list, enable_list, remove_list,
-            probe, video_info, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report,
+            probe, video_info, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report, room_say,
+            export_data, import_data, guide, record_start, record_stop,
             update::check_update, update::install_update
         ])
         .build(tauri::generate_context!())

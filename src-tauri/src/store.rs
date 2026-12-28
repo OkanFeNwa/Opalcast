@@ -26,6 +26,25 @@ pub struct Data {
     pub prefs: Value,
 }
 
+/// Liste e preferiti da portare su un altro PC.
+#[derive(Serialize, Deserialize)]
+pub struct Backup {
+    pub opalcast: u32,
+    pub lists: Vec<Saved>,
+    pub favorites: Vec<Channel>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Saved {
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+    /// Il contenuto, per le liste che vengono da un file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    pub enabled: bool,
+}
+
 /// Canale con il nome della lista da cui viene.
 #[derive(Serialize)]
 pub struct Listed {
@@ -81,6 +100,20 @@ impl Store {
         Ok(())
     }
 
+    /// Testo delle liste attive.
+    pub fn texts(&self) -> Vec<String> {
+        self.data.lists.iter().filter(|l| l.enabled).filter_map(|l| fs::read_to_string(self.list_file(&l.id)).ok()).collect()
+    }
+
+    pub fn backup(&self, favorites: Vec<Channel>) -> Backup {
+        let lists = self.data.lists.iter().map(|l| {
+            let web = m3u::is_http(&l.source);
+            let text = if web { String::new() } else { fs::read_to_string(self.list_file(&l.id)).unwrap_or_default() };
+            Saved { name: l.name.clone(), url: if web { l.source.clone() } else { String::new() }, text, enabled: l.enabled }
+        }).collect();
+        Backup { opalcast: 1, lists, favorites }
+    }
+
     /// Canali delle liste attive, senza indirizzi doppi.
     pub fn channels(&self) -> Vec<Listed> {
         let mut seen = HashSet::new();
@@ -92,7 +125,15 @@ impl Store {
     }
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Il file può venire da chiunque: si accettano solo indirizzi web e testo.
+pub fn read_backup(bytes: &[u8]) -> Result<Backup, String> {
+    let mut b: Backup = serde_json::from_slice(bytes).map_err(|_| "Questo file non è un'esportazione di Opalcast")?;
+    b.favorites.retain(|c| m3u::is_http(&c.url));
+    for l in &mut b.lists { l.name = l.name.trim().chars().take(40).collect(); }
+    Ok(b)
+}
+
+pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, bytes).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("Salvataggio non riuscito: {e}"))
 }
@@ -111,6 +152,12 @@ mod tests {
         assert!(s.put(list("a"), "<html>").is_err());
         let mut s = Store::open(dir.clone()).unwrap();
         assert_eq!(s.channels().iter().map(|c| (c.channel.name.as_str(), c.list.as_str())).collect::<Vec<_>>(), [("A", "a"), ("B", "a"), ("C", "b")]);
+        let saved = serde_json::to_vec(&s.backup(vec![Channel { url: "http://x/1".into(), ..Default::default() }, Channel { url: "file:///c:/x".into(), ..Default::default() }])).unwrap();
+        let back = read_backup(&saved).unwrap();
+        // La lista viene da un file: viaggia il contenuto, non il percorso.
+        assert_eq!((back.lists.len(), back.lists[0].url.as_str(), back.favorites.len()), (2, "", 1));
+        assert!(back.lists[0].text.contains("http://x/2"));
+        assert!(read_backup(b"{}").is_err());
         s.remove("a").unwrap();
         assert_eq!(s.channels().len(), 2);
         fs::remove_dir_all(dir).unwrap();

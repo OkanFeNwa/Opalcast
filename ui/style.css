@@ -41,6 +41,8 @@ small{color:var(--dim)}
 .ch{display:flex;width:100%;height:40px;align-items:center;gap:10px;padding:0 8px;border-radius:6px;text-align:left;transition:background .15s;animation:rise .28s var(--ease) backwards;animation-delay:calc(var(--i,0)*18ms)}
 .ch.on{background:color-mix(in srgb,var(--acc) 18%,transparent)}
 .ch span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch span small{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--dim);font-size:11px;line-height:13px}
+.ch span small:empty{display:none}
 .ch em{font-style:normal;font-size:11px;color:var(--dim);margin-left:auto;flex:none}
 .star{display:none;margin-left:auto;padding:5px;margin-right:-5px;border-radius:5px;flex:none}
 .star svg{width:16px;height:16px;display:block}
@@ -87,8 +89,8 @@ header{transition:opacity .3s,transform .35s var(--ease);height:52px;display:fle
    qui niente si sovrappone e i comandi compaiono e spariscono di netto. */
 body.embed :is(#bar,#room,header){transition:none}
 body.embed.idle #bar{visibility:hidden}
-#screen:has(#room:not([inert])) #embed{right:338px}
-body.embed #cover{display:none}
+#screen:has(#room:not([inert])) :is(#embed,#reactions){right:338px}
+body.embed :is(#cover,#reactions){display:none}
 body.embed #toasts{top:auto;bottom:26px}
 body.embed .toast{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(560px,80vw)}
 body.embed .toast:not(:last-child){display:none}
@@ -96,7 +98,7 @@ body.embed.mini #toasts{bottom:10px}
 #embed{position:absolute;inset:0 0 88px}
 #embed iframe{width:100%;height:100%;border:0;display:block}
 .idle #embed{bottom:0}
-body:not(.embed) #embed,body.embed :is(#vlc,#video){display:none}
+body:not(.embed) #embed,body.embed :is(#vlc,#rec,#video){display:none}
 body.embed.fill:not(.idle) #embed{top:52px}
 body.mini #embed{bottom:56px;right:0!important;pointer-events:none}
 body.mini.idle #embed{bottom:0}
@@ -145,6 +147,19 @@ body.mini.idle #embed{bottom:0}
 #play:hover{filter:brightness(1.08)}
 #play svg.pop{animation:pop .3s var(--ease)}
 .now{flex:1;min-width:0;display:grid}
+.now:disabled{cursor:default;opacity:1}
+.now{text-align:left;color:inherit;border-radius:6px}
+#now{anchor-name:--now}
+#guide{position-anchor:--now;left:anchor(left);bottom:calc(anchor(top) + 18px);width:min(420px,80vw);max-height:min(360px,60vh)}
+.show{display:flex;gap:12px;padding:6px 10px;border-radius:6px}
+.show time{color:var(--dim);font-variant-numeric:tabular-nums;flex:none}
+.show span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.show.on{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+#recording{display:flex;align-items:center;gap:7px;font-variant-numeric:tabular-nums}
+#recording[hidden]{display:none}
+#recording .dot{background:#FF6B6B;animation:blink 1.4s ease-in-out infinite}
+#rec.active{color:#FF6B6B}
+@keyframes blink{50%{opacity:.35}}
 .now>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .now b{font-weight:600}
 #volume-pct{all:unset;width:40px;font-size:12px;text-align:center;border-radius:5px;padding:3px 0;color:var(--dim);cursor:text;user-select:text;flex:none}
@@ -167,7 +182,26 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.15)}
 .code code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:Consolas,monospace}
 .who{display:flex;align-items:center;gap:9px;animation:rise .3s var(--ease)}
 .who i{font-style:normal;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--on);background:var(--acc)}
-.who+.who i{background:#F3A8C8}
+.who:nth-child(2n) i{background:#F3A8C8}
+.who:nth-child(3n) i{background:#A9D8F5}
+.who span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.people{display:grid;gap:8px;max-height:150px;overflow:auto}
+.chat{display:grid;gap:8px}
+.log{height:150px;overflow:auto;display:flex;flex-direction:column;gap:6px;background:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:7px;padding:8px 10px;user-select:text}
+.log p{overflow-wrap:anywhere;line-height:1.35;color:inherit}
+.log p:first-child{margin-top:auto}
+.log b{color:#F3A8C8;font-weight:600}
+.log .mine b{color:var(--acc)}
+.log:empty::before{content:'Nessun messaggio';color:var(--dim);margin:auto}
+.react{display:flex;justify-content:space-between}
+.react button{font-size:18px;width:36px;height:32px;border-radius:7px;transition:background .15s,transform .15s var(--ease)}
+.react button:hover{background:rgba(255,255,255,.12);transform:scale(1.12)}
+.write{display:flex;gap:6px;align-items:center}
+.write .field{flex:1;min-width:0}
+#reactions{position:absolute;inset:0 0 90px;overflow:hidden;pointer-events:none;z-index:2}
+#reactions b{position:absolute;bottom:0;font-size:40px;display:grid;justify-items:center;animation:float 3.2s ease-out forwards}
+#reactions small{font-size:12px;font-weight:600;color:#fff;text-shadow:0 1px 4px #000}
+@keyframes float{0%{transform:translateY(20px) scale(.5);opacity:0}12%{transform:none;opacity:1}70%{opacity:1}100%{transform:translateY(-240px);opacity:0}}
 .who small{margin-left:auto}
 .field{all:unset;box-sizing:border-box;width:100%;height:34px;padding:0 11px;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.25);user-select:text;cursor:text;transition:border-color .2s}
 .field:focus{border-color:var(--edge)}
@@ -235,10 +269,10 @@ body.full #toasts{left:50%;top:20px}
 body.full #room{top:14px}
 body.full #fill{display:none}
 /* Nella finestra stretta il nome del canale conta più di volume e VLC, che hanno anche altre vie. */
-@container (max-width:680px){#volume,#vlc{display:none}}
+@container (max-width:720px){#volume,#vlc{display:none}}
 /* Mini player: la finestra stessa diventa piccola e resta in primo piano. */
 body.mini{--side:0px;background:#000}
-body.mini :is(#side,header,#room,#vlc,#star,#source,#fill,#full,#volume){display:none}
+body.mini :is(#side,header,#room,#vlc,#rec,#star,#source,#fill,#full,#volume){display:none}
 body.mini #screen{margin:0;border-radius:0;cursor:move}
 body.mini.idle #screen{cursor:none}
 body.mini #bar{left:6px;right:6px;bottom:6px;padding:5px 7px;gap:4px;cursor:default}
