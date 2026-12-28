@@ -10,6 +10,8 @@ use tokio::{sync::mpsc, time::{Instant, sleep, timeout}};
 const ALPN: &[u8] = b"opalcast/room/1";
 const PREFIX: &str = "opal-";
 const MAX_MSG: usize = 64 << 10;
+/// Un canale deve lasciare posto al resto: un messaggio troppo lungo farebbe cadere tutti.
+const MAX_CHANNEL: usize = MAX_MSG / 4;
 const SILENCE: Duration = Duration::from_secs(12);
 const RETRY_FOR: Duration = Duration::from_secs(90);
 /// Persone oltre a chi ha creato la stanza.
@@ -123,7 +125,7 @@ pub async fn create(name: String, channel: Option<Channel>, playing: bool, emit:
     let secret = rand::random::<[u8; 16]>();
     let invite = format!("{PREFIX}{}", data_encoding::BASE32_NOPAD.encode(&[ep.id().as_bytes().as_slice(), &secret].concat()).to_lowercase());
     let (tx, rx) = mpsc::unbounded_channel();
-    let state = Shared { seq: 1, channel, playing, by_host: true, by: 0 };
+    let state = Shared { seq: 1, channel: channel.map(own_channel).filter(fits), playing, by_host: true, by: 0 };
     tokio::spawn(host(ep, data_encoding::HEXLOWER.encode(&secret), clean_name(&name), state, rx, emit));
     Ok((Room { tx }, invite))
 }
@@ -178,8 +180,18 @@ fn clean_channel(c: Channel) -> Option<Channel> {
     accept_channel(&c).then(|| Channel { logo: String::new(), tvg: String::new(), ..c })
 }
 
+/// Un logo scritto per intero nella lista può essere enorme, e gli ospiti lo scartano comunque.
+fn own_channel(mut c: Channel) -> Channel {
+    if !fits(&c) { c.logo.clear(); }
+    c
+}
+
+fn fits(c: &Channel) -> bool {
+    serde_json::to_vec(c).is_ok_and(|b| b.len() <= MAX_CHANNEL)
+}
+
 fn accept_channel(c: &Channel) -> bool {
-    is_http(&c.url) && c.url.len() < 4096 && c.name.len() < 512 && c.groups.len() < 32
+    fits(c) && is_http(&c.url) && c.url.len() < 4096 && c.name.len() < 512 && c.groups.len() < 32
         && reqwest::Url::parse(&c.url).is_ok_and(|u| is_public_url(&u))
 }
 
@@ -380,7 +392,7 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
         };
         if let Some((action, by)) = action {
             let changed = match action {
-                Action::Channel(c) => (if by == 0 { Some(c) } else { clean_channel(c) }).map(|c| {
+                Action::Channel(c) => (if by == 0 { Some(own_channel(c)).filter(fits) } else { clean_channel(c) }).map(|c| {
                     state.channel = Some(c);
                     state.playing = true;
                 }).is_some(),
@@ -522,6 +534,15 @@ mod tests {
     }
 
     /// Le copie 0.1.7 mandano e capiscono solo i campi di allora.
+    #[test]
+    fn oversized_channels_never_reach_the_others() {
+        let big = |set: fn(&mut Channel, String)| { let mut c = ch("https://example.com/a.m3u8"); set(&mut c, "x".repeat(60 << 10)); c };
+        assert!(clean_channel(big(|c, x| c.ua = x)).is_none());
+        assert!(clean_channel(big(|c, x| c.referer = x)).is_none());
+        assert!(clean_channel(big(|c, x| c.groups = vec![x])).is_none());
+        assert!(fits(&own_channel(big(|c, x| c.logo = x))));
+    }
+
     #[test]
     fn understands_older_versions() {
         let Msg::Hello { v, .. } = serde_json::from_str(r#"{"Hello":{"secret":"s","name":"A"}}"#).unwrap() else { panic!() };

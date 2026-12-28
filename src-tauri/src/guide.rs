@@ -1,5 +1,6 @@
 //! Guida TV in formato XMLTV: scarica quelle dichiarate dalle liste e tiene solo le prossime ore.
 use crate::{m3u::{self, Channel}, proxy::Proxy};
+use futures_util::{StreamExt, stream};
 use quick_xml::{Reader, events::Event};
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, fs, io::{BufRead, BufReader, Read}, path::Path};
@@ -8,6 +9,12 @@ const MAX_DOWNLOAD: usize = 40 << 20;
 const MAX_XML: u64 = 600 << 20;
 /// Una lista può dichiarare guide di tutto il mondo.
 const MAX_FILES: usize = 6;
+/// Limiti contro le guide fatte apposta per riempire la memoria.
+const MAX_EVENT: u64 = 1 << 20;
+const MAX_TEXT: usize = 4096;
+const MAX_ENTRIES: usize = 20_000;
+const MAX_SHOWS: usize = 1_000_000;
+const MAX_URLS: usize = 40;
 const HOUR: i64 = 3_600_000;
 const KEEP: i64 = 36 * HOUR;
 /// Dopo quanto si scarica di nuovo.
@@ -77,40 +84,65 @@ pub fn wanted(text: &str) -> Vec<String> {
     countries.iter().take(3).flat_map(|(code, _)| urls.iter().filter(|u| words(u).contains(code)).cloned().collect::<Vec<_>>()).take(MAX_FILES).collect()
 }
 
-pub async fn download(proxy: &Proxy, urls: Vec<String>, now: i64) -> Guide {
+/// Guide da scaricare. Vero se può stare nella rete di casa: scritta dall'utente, o sullo stesso server della lista.
+pub fn sources(typed: Vec<String>, lists: &[(String, String)]) -> Vec<(String, bool)> {
+    let host = |url: &str| reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from));
+    let mut out: Vec<(String, bool)> = typed.into_iter().map(|u| (u, true)).collect();
+    for (source, text) in lists {
+        for url in wanted(text) {
+            let near = host(&url).is_some() && host(&url) == host(source);
+            match out.iter_mut().find(|(u, _)| *u == url) {
+                Some(known) => known.1 |= near,
+                None => out.push((url, near)),
+            }
+        }
+    }
+    out.truncate(MAX_URLS);
+    out
+}
+
+pub async fn download(proxy: &Proxy, urls: Vec<(String, bool)>, now: i64) -> Guide {
     let mut entries: Vec<Entry> = Vec::new();
     let mut seen = HashSet::new();
-    let found = futures_util::future::join_all(urls.iter().map(|url| async {
-        let data = proxy.bytes(url, MAX_DOWNLOAD).await.ok()?;
+    let mut found = stream::iter(urls.clone()).map(|(url, near)| async move {
+        let data = proxy.bytes(&url, MAX_DOWNLOAD, !near).await.ok()?;
         tokio::task::spawn_blocking(move || {
             if data.starts_with(&[0x1f, 0x8b]) { parse(BufReader::new(flate2::read::MultiGzDecoder::new(&data[..]).take(MAX_XML)), now) } else { parse(&data[..], now) }
         }).await.ok()
-    })).await;
-    for entry in found.into_iter().flatten().flatten() {
-        if seen.insert(entry.id.clone()) { entries.push(entry); }
+    }).buffered(4);
+    let mut shows = 0;
+    while let Some(file) = found.next().await {
+        for entry in file.into_iter().flatten() {
+            if shows + entry.shows.len() <= MAX_SHOWS && seen.insert(entry.id.clone()) {
+                shows += entry.shows.len();
+                entries.push(entry);
+            }
+        }
     }
-    Guide { at: now, urls, entries }
+    Guide { at: now, urls: urls.into_iter().map(|(u, _)| u).collect(), entries }
 }
 
 /// Legge anche una guida interrotta a metà, tenendo quello che c'è.
 fn parse(input: impl BufRead, now: i64) -> Vec<Entry> {
-    let mut reader = Reader::from_reader(input);
+    // Il limite riparte a ogni elemento: uno smisurato vale come fine del file.
+    let mut reader = Reader::from_reader(input.take(MAX_EVENT));
+    let mut total = 0;
     let (mut entries, mut index): (Vec<Entry>, HashMap<String, usize>) = Default::default();
     let mut slot = |id: String, entries: &mut Vec<Entry>| *index.entry(id.clone()).or_insert_with(|| { entries.push(Entry { id, ..Default::default() }); entries.len() - 1 });
     let mut buf = Vec::new();
     // Canale o programma in lettura, e testo se si è dentro un nome o un titolo.
     let (mut channel, mut show, mut text): (Option<usize>, Option<(usize, Show)>, Option<String>) = (None, None, None);
-    while let Ok(event) = reader.read_event_into(&mut buf) {
+    while entries.len() < MAX_ENTRIES && total < MAX_SHOWS && let Ok(event) = reader.read_event_into(&mut buf) {
         match event {
             Event::Eof => break,
             Event::Start(e) => {
                 let attr = |name: &str| e.attributes().flatten().find(|a| a.key.as_ref() == name).map(|a| a.value.replace("&amp;", "&"));
                 match e.name().as_ref() {
-                    "channel" => channel = attr("id").map(|id| slot(id.trim().to_lowercase(), &mut entries)),
+                    "channel" => channel = attr("id").filter(|id| id.len() <= 200).map(|id| slot(id.trim().to_lowercase(), &mut entries)),
                     "programme" => {
                         let (start, stop) = (attr("start").and_then(|t| time(&t)), attr("stop").and_then(|t| time(&t)));
                         show = match (attr("channel"), start, stop) {
-                            (Some(id), Some(start), Some(stop)) if stop > now && start < now + KEEP && stop > start => {
+                            (Some(id), Some(start), Some(stop)) if id.len() <= 200 && stop > now && start < now + KEEP && stop > start => {
                                 Some((slot(id.trim().to_lowercase(), &mut entries), Show { start, stop, title: String::new() }))
                             }
                             _ => None,
@@ -121,9 +153,9 @@ fn parse(input: impl BufRead, now: i64) -> Vec<Entry> {
                     _ => {}
                 }
             }
-            Event::Text(t) => if let Some(out) = &mut text { out.push_str(&t) },
-            Event::CData(t) => if let Some(out) = &mut text { out.push_str(&t) },
-            Event::GeneralRef(r) => if let Some(out) = &mut text {
+            Event::Text(t) => if let Some(out) = &mut text && out.len() < MAX_TEXT { out.push_str(&t) },
+            Event::CData(t) => if let Some(out) = &mut text && out.len() < MAX_TEXT { out.push_str(&t) },
+            Event::GeneralRef(r) => if let Some(out) = &mut text && out.len() < MAX_TEXT {
                 match r.resolve_char_ref() {
                     Ok(Some(c)) => out.push(c),
                     _ => out.push_str(quick_xml::escape::resolve_predefined_entity(&r).unwrap_or(" ")),
@@ -135,12 +167,13 @@ fn parse(input: impl BufRead, now: i64) -> Vec<Entry> {
                 },
                 "title" => if let (Some((_, s)), Some(title)) = (&mut show, text.take()) { s.title = title.trim().chars().take(160).collect() },
                 "channel" => channel = None,
-                "programme" => if let Some((i, s)) = show.take() && !s.title.is_empty() { entries[i].shows.push(s) },
+                "programme" => if let Some((i, s)) = show.take() && !s.title.is_empty() { entries[i].shows.push(s); total += 1; },
                 _ => {}
             },
             _ => {}
         }
         buf.clear();
+        reader.get_mut().set_limit(MAX_EVENT);
     }
     entries.retain(|e| !e.shows.is_empty());
     for e in &mut entries { e.shows.sort_by_key(|s| s.start); e.shows.dedup_by_key(|s| s.start); }
@@ -202,6 +235,33 @@ mod tests {
         assert_eq!(wanted(&list), ["https://e/ripper_IT1.xml.gz", "https://e/ripper_US_SPORTS1.xml.gz"]);
     }
 
+    #[test]
+    fn huge_elements_end_the_file() {
+        let now = time("20261228120000").unwrap();
+        let show = |title: &str| format!(r#"<programme start="20261228120000" stop="20261228130000" channel="{}"><title>{title}</title></programme>"#, &title[..1]);
+        let xml = format!("<tv>{}{}{}", show("A"), show(&"B".repeat(3 << 20)), show("C"));
+        let out = parse(xml.as_bytes(), now);
+        assert_eq!(out.iter().filter(|e| e.shows[0].title.len() == 1).map(|e| e.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        // Tanti elementi piccoli superano il limite del singolo, ma si leggono tutti.
+        let many = format!("<tv>{}</tv>", show("A").repeat(20_000) + &show("Z"));
+        assert_eq!(parse(many.as_bytes(), now).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn lists_cannot_reach_the_home_network() {
+        let list = |url: &str| format!("#EXTM3U url-tvg=\"{url}\"\n#EXTINF:-1,A\nhttp://x/1");
+        let out = sources(vec!["http://192.168.1.9/mia.xml".into()], &[
+            ("https://altrove.example/l.m3u".into(), list("http://192.168.1.1/a.xml")),
+            ("http://192.168.1.5:34400/l.m3u".into(), list("http://192.168.1.5:34400/g.xml")),
+        ]);
+        assert_eq!(out.iter().map(|(_, near)| *near).collect::<Vec<_>>(), [true, false, true]);
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/g.xml", server.local_addr().unwrap());
+        let proxy = Proxy::start().await.unwrap();
+        assert_eq!(proxy.bytes(&url, 99, true).await.unwrap_err(), "Indirizzo non consentito");
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(200), server.accept()).await.is_err());
+    }
+
     /// Prova a mano con liste vere: OPALCAST_GUIDE="lista1 lista2…"
     #[tokio::test]
     #[ignore]
@@ -212,7 +272,7 @@ mod tests {
         for file in files.split(' ') {
             let text = fs::read_to_string(file).unwrap();
             let clock = std::time::Instant::now();
-            let guide = download(&proxy, wanted(&text), now).await;
+            let guide = download(&proxy, sources(vec![], &[(String::new(), text.clone())]), now).await;
             let ids: HashSet<&str> = guide.entries.iter().map(|e| e.id.as_str()).collect();
             let channels = m3u::parse(&text).unwrap();
             let hit = channels.iter().filter(|c| ids.contains(c.tvg.to_lowercase().as_str())).count();

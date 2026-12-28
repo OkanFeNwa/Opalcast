@@ -70,6 +70,9 @@ fn now() -> u64 {
 }
 
 async fn read_source(app: &App, source: &str) -> Res<String> {
+    if source.starts_with(IMPORTED) {
+        return Err("Questa lista è stata importata da un file: non si può aggiornare".into());
+    }
     if m3u::is_http(source) {
         return app.proxy.download(source).await;
     }
@@ -118,7 +121,8 @@ async fn add_file(handle: AppHandle, app: State<'_, App>, name: String) -> Res<O
 }
 
 /// Una lista che viene da un file di esportazione non ha un percorso da rileggere.
-const IMPORTED: &str = "Importata";
+/// `add_file` salva percorsi assoluti, che non iniziano mai così.
+const IMPORTED: &str = "Importata: ";
 
 #[tauri::command]
 async fn export_data(handle: AppHandle, app: State<'_, App>, favorites: Vec<Channel>) -> Res<bool> {
@@ -141,9 +145,10 @@ async fn import_data(handle: AppHandle, app: State<'_, App>) -> Res<Option<Value
     let backup = store::read_backup(&bytes)?;
     let (mut added, mut failed) = (0, Vec::new());
     for l in backup.lists {
-        let source = if m3u::is_http(&l.url) { l.url.clone() } else { format!("{IMPORTED}: {}", l.name) };
+        let web = m3u::is_http(&l.url);
+        let source = if web { l.url } else { format!("{IMPORTED}{}", l.name) };
         if app.store().data.lists.iter().any(|x| x.source == source) { continue }
-        let text = if l.url == source { read_source(&app, &source).await } else { Ok(l.text) };
+        let text = if web { app.proxy.download(&source).await } else { Ok(l.text) };
         let id = data_encoding::HEXLOWER.encode(&rand::random::<[u8; 8]>());
         match text.and_then(|t| app.store().put(List { id, name: l.name.clone(), source, enabled: l.enabled, count: 0, updated: now(), added: now() }, &t)) {
             Ok(()) => added += 1,
@@ -160,11 +165,9 @@ async fn guide(app: State<'_, App>, extra: String, load: bool, force: bool) -> R
     let mut guide = app.guide.lock().await;
     let time = now() as i64;
     if load {
-        let mut urls: Vec<String> = extra.split_whitespace().filter(|u| m3u::is_http(u)).map(String::from).collect();
-        for text in app.store().texts() {
-            for url in guide::wanted(&text) { if !urls.contains(&url) { urls.push(url) } }
-        }
-        if force || !guide.is_fresh(&urls, time) {
+        let typed = extra.split_whitespace().filter(|u| m3u::is_http(u)).map(String::from).collect();
+        let urls = guide::sources(typed, &app.store().texts());
+        if force || !guide.is_fresh(&urls.iter().map(|(u, _)| u.clone()).collect::<Vec<_>>(), time) {
             let new = guide::download(&app.proxy, urls, time).await;
             // Senza rete resta quella di prima.
             if !new.entries.is_empty() || new.urls.is_empty() {

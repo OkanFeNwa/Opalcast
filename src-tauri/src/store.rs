@@ -101,8 +101,9 @@ impl Store {
     }
 
     /// Testo delle liste attive.
-    pub fn texts(&self) -> Vec<String> {
-        self.data.lists.iter().filter(|l| l.enabled).filter_map(|l| fs::read_to_string(self.list_file(&l.id)).ok()).collect()
+    /// Origine e contenuto delle liste attive.
+    pub fn texts(&self) -> Vec<(String, String)> {
+        self.data.lists.iter().filter(|l| l.enabled).filter_map(|l| Some((l.source.clone(), fs::read_to_string(self.list_file(&l.id)).ok()?))).collect()
     }
 
     pub fn backup(&self, favorites: Vec<Channel>) -> Backup {

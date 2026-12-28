@@ -89,11 +89,13 @@ impl Proxy {
     }
 
     pub async fn download(&self, url: &str) -> Result<String, String> {
-        Ok(String::from_utf8_lossy(&self.bytes(url, 64 << 20).await?).into_owned())
+        Ok(String::from_utf8_lossy(&self.bytes(url, 64 << 20, false).await?).into_owned())
     }
 
-    pub async fn bytes(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
-        let mut res = self.any.get(url).timeout(Duration::from_secs(60)).send().await.and_then(|r| r.error_for_status()).map_err(explain)?;
+    /// `public`: rifiuta gli indirizzi della rete di casa, anche dopo un redirect.
+    pub async fn bytes(&self, url: &str, max: usize, public: bool) -> Result<Vec<u8>, String> {
+        if public && !Url::parse(url).is_ok_and(|u| is_public_url(&u)) { return Err("Indirizzo non consentito".into()) }
+        let mut res = if public { &self.public } else { &self.any }.get(url).timeout(Duration::from_secs(60)).send().await.and_then(|r| r.error_for_status()).map_err(explain)?;
         let mut body = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(explain)? {
             body.extend_from_slice(&chunk);
