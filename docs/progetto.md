@@ -25,6 +25,7 @@ Guida TV, registrazione, login Xtream. L'app non contiene canali. Android viene 
 - `src-tauri/src/store.rs`: salvataggi (scrittura atomica).
 - `src-tauri/src/proxy.rs`: server su `127.0.0.1` con porta casuale e token; aggira CORS, applica User-Agent e Referer, riscrive le playlist HLS.
 - `src-tauri/src/room.rs`: stanza su iroh. Chi crea la stanza ordina i comandi; l'ospite si allinea alla sua posizione.
+- `src-tauri/src/update.rs`: aggiornamenti automatici (tauri-plugin-updater).
 - `ui/`: interfaccia statica, senza framework né passaggi di build.
 
 ## Regole di sicurezza
@@ -32,5 +33,12 @@ Guida TV, registrazione, login Xtream. L'app non contiene canali. Android viene 
 - I canali ricevuti dalla stanza non possono raggiungere indirizzi locali o privati, nemmeno tramite redirect, DNS, playlist o loghi: passano da un percorso separato del proxy, e in VLC non si aprono.
 - L'invito contiene l'identità della stanza e un segreto casuale di 128 bit; una terza persona viene rifiutata.
 
+## Aggiornamenti
+L'app legge `latest.json` dall'ultima release su GitHub, scarica il pacchetto NSIS e lo installa solo se la firma è valida. La chiave privata è in `%USERPROFILE%\.tauri\opalcast.key`, mai nella repo: senza, le copie installate non possono più aggiornarsi da sole.
+
+Ogni release deve contenere tutti e tre i file di `dist` elencati qui, creati da `costruisci.ps1`: `Opalcast-Setup.exe`, `Opalcast-aggiornamento.exe`, `latest.json`.
+
 ## Installer
 `installer/` è una finestra con la grafica dell'app che esegue in silenzio il pacchetto NSIS di Tauri, incluso al suo interno. Si compila con `costruisci.ps1`.
+
+Crea la cartella con permessi solo per l'utente, gli amministratori e Windows, e rifiuta quelle che contengono già altri file.

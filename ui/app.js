@@ -1,7 +1,7 @@
 import { $, boot, h, icon, invoke, label, logo, prefs, save, toast } from './core.js';
 import { apply, open, player } from './player.js';
 import { room, share, toggle } from './room.js';
-import { applySettings, lists, openSettings, setLists } from './settings.js';
+import { checkUpdate, applySettings, lists, openSettings, setLists } from './settings.js';
 
 const win = window.__TAURI__.window.getCurrentWindow();
 const video = $('video'), menu = $('menu'), screen = $('screen');
@@ -229,6 +229,14 @@ addEventListener('keydown', e => {
   const run = { ' ': playPause, f: () => full(), t: () => fillWindow(), l: () => document.body.classList.contains('fill') || side(!prefs.narrow), m: () => $('mute').click(), s: favorite, g: () => toggle(), ArrowUp: () => { volume(prefs.volume + 0.05, false); save(); }, ArrowDown: () => { volume(prefs.volume - 0.05, false); save(); }, PageUp: () => step(-1), PageDown: () => step(1) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (run) { e.preventDefault(); wake(); run(); }
 });
+
+// ---- Aggiornamenti ----
+if (prefs.version && prefs.version !== boot.version) toast(`Opalcast aggiornato alla versione ${boot.version}`);
+if (prefs.version !== boot.version) { prefs.version = boot.version; save(); }
+// Senza rete si riprova più tardi, in silenzio.
+const lookForUpdate = () => prefs.settings.autoUpdate && checkUpdate().catch(() => {});
+setTimeout(lookForUpdate, 8000);
+setInterval(lookForUpdate, 6 * 3600e3);
 
 // ---- Avvio ----
 applySettings();

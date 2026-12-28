@@ -18,10 +18,12 @@ Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire dive
 - **Video:** a schermo intero, oppure a tutta finestra.
 - **Guarda insieme:** crea una stanza, manda l'invito e guardate lo stesso canale. Pausa, ripresa e cambio canale valgono per entrambi.
 - **Impostazioni:** qualità, memoria di riserva, sottotitoli, colore, intensità del vetro, animazioni e altro.
+- **Aggiornamenti:** Opalcast li cerca da solo, avvisa e li installa quando lo chiudi. Si possono disattivare.
 - **Canali con formati vecchi:** si aprono in VLC con un clic, se è installato.
 
 ## Privacy
 - Liste e preferenze restano sul tuo PC.
+- All'avvio e ogni 6 ore Opalcast chiede a GitHub se c'è una versione nuova. Si disattiva in Impostazioni, Informazioni.
 - Nella stanza il collegamento è diretto e cifrato: l'altra persona può vedere il tuo indirizzo IP e riceve l'indirizzo del canale, che nelle liste personali può contenere le credenziali. Se le due reti non riescono a parlarsi, i comandi cifrati passano dai server pubblici di [iroh](https://www.iroh.computer/). Il video non passa mai dalla stanza.
 
 ## Contenuti

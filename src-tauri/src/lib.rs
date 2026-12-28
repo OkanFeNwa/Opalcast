@@ -4,6 +4,7 @@ mod m3u;
 mod proxy;
 mod room;
 mod store;
+mod update;
 
 use m3u::Channel;
 use proxy::{Proxy, Source};
@@ -11,7 +12,7 @@ use room::{Action, Report, Room};
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard}, time::SystemTime};
 use store::{List, Store};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -225,6 +226,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Ready::default())
         .setup(move |app| {
             let dir = match custom_dir {
                 Some(dir) => dir,
@@ -243,8 +246,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, channels, save_prefs, add_list, add_file, refresh_list, enable_list, remove_list,
-            probe, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report
+            probe, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report,
+            update::check_update, update::install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("avvio di Opalcast non riuscito");
+        .build(tauri::generate_context!())
+        .expect("avvio di Opalcast non riuscito")
+        .run(|app, event| if let RunEvent::Exit = event {
+            let prefs = app.state::<App>().store().data.prefs.clone();
+            update::on_exit(app, &prefs);
+        });
 }

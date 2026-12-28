@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 //! Installer con la grafica di Opalcast. Il lavoro lo fa il pacchetto NSIS incluso, in modalità silenziosa.
+mod folder;
 #[path = "../../src-tauri/src/glass.rs"]
 mod glass;
 
@@ -31,10 +32,11 @@ fn own_folder(picked: PathBuf) -> PathBuf {
     if picked.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Opalcast")) { picked } else { picked.join("Opalcast") }
 }
 
-fn check_writable(dir: &Path) -> Result<(), String> {
-    let probe = dir.join("opalcast-prova.tmp");
-    fs::create_dir_all(dir).and_then(|_| fs::write(&probe, b"")).and_then(|_| fs::remove_file(&probe))
-        .map_err(|_| "Non posso scrivere in questa cartella: scegline un'altra.".into())
+/// Toglie solo i file di Opalcast; remove_dir cancella la cartella solo se è vuota.
+fn remove_app(dir: &Path) {
+    let _ = fs::remove_file(dir.join("opalcast.exe"));
+    let _ = fs::remove_file(dir.join("uninstall.exe"));
+    let _ = fs::remove_dir(dir);
 }
 
 /// Scrive il pacchetto in una cartella nuova, lo esegue e lo cancella.
@@ -70,26 +72,29 @@ async fn choose(window: tauri::Window, target: State<'_, Target>) -> Result<Stri
 #[tauri::command(async)]
 fn install(app: tauri::AppHandle, target: State<Target>, desktop: bool) -> Result<(), String> {
     let dir = target.get();
-    check_writable(&dir)?;
-    let old = installed().filter(|old| fs::canonicalize(old).ok() != fs::canonicalize(&dir).ok());
+    let current = installed();
+    let ours = current.as_ref().is_some_and(|now| fs::canonicalize(now).ok() == fs::canonicalize(&dir).ok());
+    let old = current.filter(|_| !ours);
     // Windows non lascia modificare un programma in esecuzione.
     if let Some(old) = &old && fs::OpenOptions::new().write(true).open(old.join("opalcast.exe")).is_err() {
         return Err("Chiudi Opalcast e riprova.".into());
     }
+    folder::prepare(&dir, ours)?;
     // Il Desktop può essere spostato, per esempio in OneDrive.
     let link = app.path().desktop_dir().ok().map(|d| d.join("Opalcast.lnk"));
     let had = link.as_ref().is_some_and(|l| l.exists());
     // NSIS vuole /D per ultimo e senza virgolette, anche con spazi.
-    run_package(&format!("/S /D={}", dir.display()))?;
+    if let Err(e) = run_package(&format!("/S /D={}", dir.display())) {
+        // Una cartella lasciata a metà verrebbe rifiutata al prossimo tentativo.
+        if !ours { remove_app(&dir); }
+        return Err(e);
+    }
     if !dir.join("opalcast.exe").exists() {
         return Err("Installazione non riuscita: file mancanti".into());
     }
     // Spostamento: registro e collegamenti ora puntano alla cartella nuova, resta da togliere il programma vecchio.
-    // remove_dir cancella la cartella solo se è vuota.
     if let Some(old) = old {
-        let _ = fs::remove_file(old.join("opalcast.exe"));
-        let _ = fs::remove_file(old.join("uninstall.exe"));
-        let _ = fs::remove_dir(old);
+        remove_app(&old);
     }
     if !desktop && !had && let Some(link) = link {
         let _ = fs::remove_file(link);
@@ -144,10 +149,5 @@ mod tests {
         assert_eq!(own_folder(r"D:\".into()), PathBuf::from(r"D:\Opalcast"));
         assert_eq!(own_folder(r"D:\Giochi e app".into()), PathBuf::from(r"D:\Giochi e app\Opalcast"));
         assert_eq!(own_folder(r"D:\opalcast".into()), PathBuf::from(r"D:\opalcast"));
-    }
-
-    #[test]
-    fn refuses_folders_it_cannot_write() {
-        assert!(check_writable(Path::new(r"Q:\non\esiste")).is_err());
     }
 }

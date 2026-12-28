@@ -38,6 +38,23 @@ function sure(text, work) {
   return b;
 }
 
+let ready = null;
+const restart = () => invoke('install_update').catch(toast);
+/** Cerca un aggiornamento. Quando è pronto lo dice anche il pulsante in alto. */
+export async function checkUpdate() {
+  const version = await invoke('check_update');
+  if (version && version !== ready) {
+    ready = version;
+    $('update').hidden = false;
+    $('update').textContent = 'Riavvia e aggiorna';
+    $('update').title = `Opalcast ${version} è pronto`;
+    $('update').onclick = restart;
+    toast(`Opalcast ${version} è pronto${s.autoUpdate ? ': si installa quando chiudi' : ''}`);
+    if (box.open) draw();
+  }
+  return version;
+}
+
 const ago = ms => ms ? new Date(ms).toLocaleString('it', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'mai';
 
 const panes = {
@@ -94,10 +111,19 @@ const panes = {
     opt('Impostazioni', 'Liste e preferiti restano.', sure('Ripristina', () => { Object.assign(s, defaults, { name: s.name }); save(); applySettings(); limitQuality(); draw(); })),
     opt('Cartella dei dati', 'Liste e preferenze restano solo su questo PC.', button('Apri', () => invoke('open_link', { what: 'data' }).catch(toast))),
   ],
-  Informazioni: () => [
-    opt('Opalcast', `Versione ${boot.version}`, button('Pagina del progetto', () => invoke('open_link', { what: 'repo' }).catch(toast))),
-    h('p', { style: 'margin-top:12px' }, h('small', {}, 'Opalcast riproduce le liste che aggiungi e non contiene canali. Usa solo trasmissioni autorizzate. Video: hls.js e mpegts.js (Apache 2.0). Stanza: iroh (MIT/Apache 2.0).')),
-  ],
+  Informazioni() {
+    const check = button('Controlla ora', async () => {
+      check.disabled = true;
+      try { if (!await checkUpdate()) toast('Hai già la versione più recente'); } catch (e) { toast(e); }
+      check.disabled = false;
+    });
+    return [
+      opt('Opalcast', `Versione ${boot.version}`, button('Pagina del progetto', () => invoke('open_link', { what: 'repo' }).catch(toast))),
+      sw('autoUpdate', 'Aggiornamenti automatici', 'Opalcast li cerca su GitHub, li scarica e li installa quando lo chiudi.'),
+      opt('Aggiornamento', ready ? `La versione ${ready} è pronta.` : '', ready ? button('Riavvia e aggiorna', restart, 'main') : check),
+      h('p', { style: 'margin-top:12px' }, h('small', {}, 'Opalcast riproduce le liste che aggiungi e non contiene canali. Usa solo trasmissioni autorizzate. Video: hls.js e mpegts.js (Apache 2.0). Stanza: iroh (MIT/Apache 2.0).')),
+    ];
+  },
 };
 
 function draw() {

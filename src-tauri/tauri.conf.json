@@ -26,6 +26,14 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; media-src blob: http://127.0.0.1:*; connect-src ipc: http://ipc.localhost http://127.0.0.1:*; worker-src blob:"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM5RUIwMzE0RjZFOTA4QkMKUldTOENPbjJGQVByT1ZlM3BWbVZWM0hLdnNaWHhaUVQ4c2phVXNuN2FXUy92RlBneWVRak1wb3MK",
+      "endpoints": ["https://github.com/OkanFeNwa/Opalcast/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "quiet", "installerArgs": ["/NS"] }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
