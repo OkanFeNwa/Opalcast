@@ -1,0 +1,3 @@
+# Condivide le librerie già compilate per l'app.
+[build]
+target-dir = "../src-tauri/target"

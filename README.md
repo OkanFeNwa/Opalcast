@@ -7,8 +7,8 @@ Lettore IPTV per Windows, scritto in Rust con Tauri. Più liste in un solo menù
 ![Opalcast](docs/schermata.png)
 
 ## Installazione
-1. Scarica `Opalcast_…_x64-setup.exe` dalla pagina [Releases](https://github.com/OkanFeNwa/Opalcast/releases/latest).
-2. Aprilo. L'installer non ha una firma digitale, quindi Windows può mostrare un avviso di SmartScreen: scegli **Ulteriori informazioni → Esegui comunque** solo se lo hai scaricato da qui.
+1. Scarica `Opalcast-Setup.exe` dalla pagina [Releases](https://github.com/OkanFeNwa/Opalcast/releases/latest).
+2. Aprilo e premi **Installa**. Non ha una firma digitale, quindi Windows può mostrare un avviso di SmartScreen: scegli **Ulteriori informazioni → Esegui comunque** solo se lo hai scaricato da qui.
 
 Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire diverso).
 
@@ -30,8 +30,10 @@ Opalcast non contiene né distribuisce canali: riproduce le liste che aggiungi t
 Servono Rust, i Build Tools di Visual Studio e Node.js.
 
 ```powershell
-npx "@tauri-apps/cli@2.13.1" build
+.\costruisci.ps1
 ```
+
+Il risultato è `dist\Opalcast-Setup.exe`.
 
 I test si avviano da `src-tauri` con `cargo test`. `cargo test -- --ignored` prova anche la stanza via internet.
 

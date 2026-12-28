@@ -99,7 +99,8 @@ function handle({ type, data }) {
     if (!data.channel) return;
     if (data.channel.url !== player.channel?.url) {
       const known = room.find(data.channel.url);
-      open(known ?? { ...data.channel, peer: theirs || !host }, data.playing);
+      // Se non è nelle mie liste può venire dall'altro, anche da una stanza precedente: solo indirizzi pubblici.
+      open(known ?? { ...data.channel, peer: true }, data.playing);
       if (theirs) toast(`${peer ?? 'Ospite'} ha scelto ${label(data.channel).name}`);
     } else if (data.playing !== player.playing) {
       apply(data.playing);

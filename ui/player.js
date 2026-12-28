@@ -6,7 +6,7 @@ let engine = null, kind = '', session = 0, watchdog, pausedAt = 0;
 
 export const player = { channel: null, playing: false, onstate() {} };
 
-const source = ch => ({ u: ch.url, a: ch.ua ?? '', r: ch.referer ?? '', p: ch.peer ? 1 : 0 });
+const source = ch => ({ u: ch.url, a: ch.ua ?? '', r: ch.referer ?? '' });
 const isLive = () => kind === 'hls' && !!engine?.levels?.[engine.currentLevel]?.details?.live;
 
 function set(state, info) {
@@ -38,9 +38,9 @@ export async function open(channel, playing = true) {
   set('loading');
   watchdog = setTimeout(() => fail('Il canale non risponde.'), 30000);
   const src = source(channel);
-  const url = `${boot.proxy}?${new URLSearchParams(src)}`;
+  const url = `${channel.peer ? boot.peerProxy : boot.proxy}?${new URLSearchParams(src)}`;
   try {
-    kind = /\.m3u8($|[?#])/i.test(channel.url) ? 'hls' : await invoke('probe', { source: src });
+    kind = /\.m3u8($|[?#])/i.test(channel.url) ? 'hls' : await invoke('probe', { source: src, peer: !!channel.peer });
   } catch (e) {
     if (mine === session) fail(REASONS[/\d{3}$/.exec(e)?.[0]] ?? `${e}.`);
     return;

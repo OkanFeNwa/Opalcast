@@ -129,15 +129,22 @@ fn clean_name(name: &str) -> String {
     if name.is_empty() { "Ospite".into() } else { name }
 }
 
-/// Un canale ricevuto dall'altra persona non è fidato.
+/// Un canale ricevuto dall'altra persona non è fidato. Il logo si scarta: lo caricherebbe
+/// direttamente l'interfaccia, senza i controlli del proxy.
+fn clean_channel(c: Channel) -> Option<Channel> {
+    accept_channel(&c).then(|| Channel { logo: String::new(), ..c })
+}
+
 fn accept_channel(c: &Channel) -> bool {
     is_http(&c.url) && c.url.len() < 4096 && c.name.len() < 512 && c.groups.len() < 32
-        && (c.logo.is_empty() || is_http(&c.logo))
         && reqwest::Url::parse(&c.url).is_ok_and(|u| is_public_url(&u))
 }
 
-fn accept_state(s: &Shared) -> bool {
-    s.channel.as_ref().is_none_or(accept_channel)
+fn clean_state(mut s: Shared) -> Option<Shared> {
+    if let Some(c) = s.channel.take() {
+        s.channel = Some(clean_channel(c)?);
+    }
+    Some(s)
 }
 
 async fn send<T: Serialize>(out: &mut SendStream, msg: &T) -> Result<(), ()> {
@@ -265,11 +272,11 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
         };
         let Some((action, by_host)) = action else { continue };
         match action {
-            Action::Channel(c) if by_host || accept_channel(&c) => {
+            Action::Channel(c) => {
+                let Some(c) = (if by_host { Some(c) } else { clean_channel(c) }) else { continue };
                 state.channel = Some(c);
                 state.playing = true;
             }
-            Action::Channel(_) => continue,
             Action::Playing(p) => state.playing = p,
         }
         state.seq += 1;
@@ -311,7 +318,7 @@ async fn guest(ep: Endpoint, hello: Hello, first: Link, mut cmds: mpsc::Unbounde
     loop {
         if let Some(l) = &link {
             emit(Event::Peer(Some(l.name.clone())));
-            if accept_state(&l.state) { emit(Event::State(l.state.clone())) }
+            if let Some(s) = clean_state(l.state.clone()) { emit(Event::State(s)) }
         }
         let mut ping = tokio::time::interval(Duration::from_secs(3));
         loop {
@@ -322,7 +329,7 @@ async fn guest(ep: Endpoint, hello: Hello, first: Link, mut cmds: mpsc::Unbounde
                     Some(Cmd::Leave) | None => return say_goodbye(link, ep).await,
                 },
                 msg = next(&mut link) => match msg {
-                    Some(Msg::State(s)) => { if accept_state(&s) { emit(Event::State(s)) } true }
+                    Some(Msg::State(s)) => { if let Some(s) = clean_state(s) { emit(Event::State(s)) } true }
                     Some(Msg::Report(r)) => { emit(Event::Report(r)); true }
                     Some(Msg::Bye) => {
                         ep.close().await;
@@ -390,6 +397,8 @@ mod tests {
         assert!(accept_channel(&ch("https://example.com/a.m3u8")));
         assert!(!accept_channel(&ch("http://192.168.1.1/riavvia")));
         assert!(!accept_channel(&ch("file:///c:/x")));
+        let logo = Channel { logo: "http://192.168.1.1/x.png".into(), ..ch("https://example.com/a") };
+        assert_eq!(clean_channel(logo).unwrap().logo, "");
     }
 
     /// Usa internet: cargo test -- --ignored

@@ -29,5 +29,8 @@ Guida TV, registrazione, login Xtream. L'app non contiene canali. Android viene 
 
 ## Regole di sicurezza
 - Liste e messaggi dell'altra persona sono dati non fidati: solo `http/https`, mai HTML.
-- I canali ricevuti dalla stanza non possono raggiungere indirizzi locali o privati, nemmeno tramite redirect o DNS.
+- I canali ricevuti dalla stanza non possono raggiungere indirizzi locali o privati, nemmeno tramite redirect, DNS, playlist o loghi: passano da un percorso separato del proxy, e in VLC non si aprono.
 - L'invito contiene l'identità della stanza e un segreto casuale di 128 bit; una terza persona viene rifiutata.
+
+## Installer
+`installer/` è una finestra con la grafica dell'app che esegue in silenzio il pacchetto NSIS di Tauri, incluso al suo interno. Si compila con `costruisci.ps1`.

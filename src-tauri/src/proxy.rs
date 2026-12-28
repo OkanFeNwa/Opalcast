@@ -11,7 +11,11 @@ const MAX_PLAYLIST: usize = 8 << 20;
 
 #[derive(Clone)]
 pub struct Proxy {
+    /// Per i canali delle liste dell'utente.
     pub base: String,
+    /// Per i canali ricevuti nella stanza: solo indirizzi pubblici. È un percorso con un token
+    /// proprio, non un parametro, così una playlist ostile non può cambiare livello di fiducia.
+    pub peer_base: String,
     any: Client,
     public: Client,
 }
@@ -23,9 +27,6 @@ pub struct Source {
     a: String,
     #[serde(default)]
     r: String,
-    /// 1 = arriva dall'altra persona: solo indirizzi pubblici.
-    #[serde(default)]
-    p: u8,
 }
 
 pub fn is_public(ip: IpAddr) -> bool {
@@ -64,17 +65,21 @@ impl Proxy {
     pub async fn start() -> Result<Self, String> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let token = data_encoding::HEXLOWER.encode(&rand::random::<[u8; 16]>());
+        let token = || data_encoding::HEXLOWER.encode(&rand::random::<[u8; 16]>());
+        let (own, peer) = (token(), token());
         let client = || Client::builder().user_agent(UA).connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(20));
         let public_only = redirect::Policy::custom(|a| {
             if a.previous().len() > 10 || !is_public_url(a.url()) { a.error("redirect rifiutato") } else { a.follow() }
         });
         let proxy = Self {
-            base: format!("http://127.0.0.1:{port}/{token}"),
+            base: format!("http://127.0.0.1:{port}/{own}"),
+            peer_base: format!("http://127.0.0.1:{port}/{peer}"),
             any: client().build().map_err(|e| e.to_string())?,
             public: client().no_proxy().dns_resolver(PublicDns).redirect(public_only).build().map_err(|e| e.to_string())?,
         };
-        let app = Router::new().route(&format!("/{token}"), get(serve)).with_state(proxy.clone());
+        let app = Router::new()
+            .route(&format!("/{own}"), get(serve).with_state((proxy.clone(), false)))
+            .route(&format!("/{peer}"), get(serve).with_state((proxy.clone(), true)));
         tokio::spawn(async move { axum::serve(listener, app).await });
         Ok(proxy)
     }
@@ -91,12 +96,12 @@ impl Proxy {
         Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
-    async fn fetch(&self, src: &Source, range: Option<&str>) -> Result<reqwest::Response, String> {
+    async fn fetch(&self, src: &Source, peer: bool, range: Option<&str>) -> Result<reqwest::Response, String> {
         let url = Url::parse(&src.u).map_err(|_| "Indirizzo non valido")?;
-        if !matches!(url.scheme(), "http" | "https") || (src.p == 1 && !is_public_url(&url)) {
+        if !matches!(url.scheme(), "http" | "https") || (peer && !is_public_url(&url)) {
             return Err("Indirizzo non consentito".into());
         }
-        let mut req = if src.p == 1 { &self.public } else { &self.any }.get(url);
+        let mut req = if peer { &self.public } else { &self.any }.get(url);
         for (name, value) in [("user-agent", src.a.as_str()), ("referer", &src.r), ("range", range.unwrap_or(""))] {
             if let Ok(v) = reqwest::header::HeaderValue::from_str(value) && !v.is_empty() {
                 req = req.header(name, v);
@@ -106,8 +111,8 @@ impl Proxy {
     }
 
     /// Riconosce il tipo di flusso dai primi byte.
-    pub async fn probe(&self, src: Source) -> Result<&'static str, String> {
-        let mut res = self.fetch(&src, None).await?;
+    pub async fn probe(&self, src: Source, peer: bool) -> Result<&'static str, String> {
+        let mut res = self.fetch(&src, peer, None).await?;
         if !res.status().is_success() {
             return Err(format!("Il canale ha risposto {}", res.status().as_u16()));
         }
@@ -138,11 +143,11 @@ fn explain(e: reqwest::Error) -> String {
     }
 }
 
-async fn serve(State(proxy): State<Proxy>, Query(src): Query<Source>, headers: HeaderMap) -> Response {
+async fn serve(State((proxy, peer)): State<(Proxy, bool)>, Query(src): Query<Source>, headers: HeaderMap) -> Response {
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let cors = [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")];
     let fail = |e: String| (StatusCode::BAD_GATEWAY, cors.clone(), e).into_response();
-    let mut res = match proxy.fetch(&src, range).await {
+    let mut res = match proxy.fetch(&src, peer, range).await {
         Ok(res) => res,
         Err(e) => return fail(e),
     };
@@ -165,7 +170,7 @@ async fn serve(State(proxy): State<Proxy>, Query(src): Query<Source>, headers: H
                 Err(e) => return fail(explain(e)),
             }
         }
-        let text = rewrite(&String::from_utf8_lossy(&head), &base, &src, &proxy.base);
+        let text = rewrite(&String::from_utf8_lossy(&head), &base, &src, if peer { &proxy.peer_base } else { &proxy.base });
         return (cors, [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")], text).into_response();
     }
     let mut out = Response::builder().status(res.status()).header(cors[0].0.clone(), cors[0].1);
@@ -178,22 +183,25 @@ async fn serve(State(proxy): State<Proxy>, Query(src): Query<Source>, headers: H
     out.body(Body::from_stream(body)).unwrap_or_else(|e| fail(e.to_string()))
 }
 
+fn local_url(proxy: &str, src: &Source) -> String {
+    let mut out = Url::parse(proxy).expect("base del proxy valida");
+    out.query_pairs_mut().append_pair("u", &src.u).append_pair("a", &src.a).append_pair("r", &src.r);
+    out.into()
+}
+
 fn rewrite(text: &str, base: &Url, src: &Source, proxy: &str) -> String {
     let local = |uri: &str| match base.join(uri) {
-        Ok(u) if matches!(u.scheme(), "http" | "https") => {
-            let mut out = Url::parse(proxy).expect("base del proxy valida");
-            out.query_pairs_mut().append_pair("u", u.as_str()).append_pair("a", &src.a).append_pair("r", &src.r).append_pair("p", &src.p.to_string());
-            out.to_string()
-        }
+        Ok(u) if matches!(u.scheme(), "http" | "https") => local_url(proxy, &Source { u: u.into(), ..src.clone() }),
         _ => uri.to_string(),
     };
-    text.trim_start_matches('\u{feff}').lines().map(str::trim).map(|line| {
-        if line.is_empty() { return String::new() }
+    text.trim_start_matches('\u{feff}').split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).map(|line| {
+        let mut parts = line.split("URI=\"");
         if !line.starts_with('#') { return local(line) }
-        match line.split_once("URI=\"").and_then(|(a, b)| b.split_once('"').map(|(uri, c)| (a, uri, c))) {
-            Some((a, uri, c)) => format!("{a}URI=\"{}\"{c}", local(uri)),
-            None => line.to_string(),
-        }
+        let first = parts.next().unwrap_or("").to_string();
+        parts.fold(first, |out, part| {
+            let (uri, rest) = part.split_once('"').unwrap_or((part, ""));
+            format!("{out}URI=\"{}\"{rest}", local(uri))
+        })
     }).collect::<Vec<_>>().join("\n")
 }
 
@@ -211,12 +219,25 @@ mod tests {
     }
 
     #[test]
-    fn rewrites_every_uri_and_keeps_the_public_flag() {
-        let src = Source { u: "http://a/".into(), a: "UA".into(), r: "".into(), p: 1 };
+    fn rewrites_every_uri() {
+        let src = Source { u: "http://a/".into(), a: "UA".into(), r: "".into() };
         let base = Url::parse("https://cdn.x/live/master.m3u8?t=1").unwrap();
-        let out = rewrite("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\",IV=0x1\n#EXTINF:6,\n../s/1.ts?a=b&c=d\n", &base, &src, "http://127.0.0.1:9/tok");
-        assert!(out.contains("URI=\"http://127.0.0.1:9/tok?u=https%3A%2F%2Fcdn.x%2Flive%2Fk.bin&a=UA&r=&p=1\",IV=0x1"));
-        assert!(out.contains("tok?u=https%3A%2F%2Fcdn.x%2Fs%2F1.ts%3Fa%3Db%26c%3Dd&a=UA&r=&p=1"));
+        let out = rewrite("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\",IV=0x1\n#EXTINF:6,\n../s/1.ts?a=b&c=d\r?u=http://192.168.1.1/\n#EXT-X-X:URI=\"a\",B-URI=\"b\"", &base, &src, "http://127.0.0.1:9/tok");
+        assert!(out.contains("URI=\"http://127.0.0.1:9/tok?u=https%3A%2F%2Fcdn.x%2Flive%2Fk.bin&a=UA&r=\",IV=0x1"));
+        assert!(out.contains("tok?u=https%3A%2F%2Fcdn.x%2Fs%2F1.ts%3Fa%3Db%26c%3Dd&a=UA&r="));
+        // Ogni indirizzo passa dal proxy, anche con separatori insoliti o più URI sulla riga.
+        assert_eq!(out.matches("http://127.0.0.1:9/tok?u=https%3A%2F%2Fcdn.x").count(), 5);
+        assert!(!out.contains("\n?u=") && !out.contains('\r'));
+    }
+
+    #[tokio::test]
+    async fn peer_route_never_reaches_local_addresses() {
+        let proxy = Proxy::start().await.unwrap();
+        let own = proxy.base.clone();
+        for target in [own.as_str(), "http://localhost/", "http://192.168.1.1/"] {
+            let url = format!("{}&p=0", local_url(&proxy.peer_base, &Source { u: target.into(), a: "".into(), r: "".into() }));
+            assert_eq!(reqwest::get(url).await.unwrap().status(), 502, "{target}");
+        }
     }
 
     #[test]

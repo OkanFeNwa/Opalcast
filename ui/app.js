@@ -104,7 +104,7 @@ function cover(state, info) {
   if (state === 'on') return box.replaceChildren(...(info === 'audio' ? [h('div', { className: 'msg' }, h('h1', {}, 'Solo audio'), h('p', {}, 'Se questo canale dovrebbe avere un video, il suo formato non è supportato qui: prova in VLC.'))] : []));
   if (state === 'loading') return box.replaceChildren(h('div', { className: 'msg' }, h('div', { className: 'load' }, logo(ch)), h('p', {}, label(ch).name)));
   if (state === 'error') return box.replaceChildren(h('div', { className: 'msg' }, h('h1', {}, label(ch).name), h('p', {}, info),
-    h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: () => open(ch) }, 'Riprova'), boot.vlc && h('button', { className: 'btn', onclick: vlc }, 'Apri in VLC'), h('button', { className: 'btn', onclick: () => step(1) }, 'Canale successivo'))));
+    h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: () => open(ch) }, 'Riprova'), boot.vlc && !ch.peer && h('button', { className: 'btn', onclick: vlc }, 'Apri in VLC'), h('button', { className: 'btn', onclick: () => step(1) }, 'Canale successivo'))));
   const some = channels.length > 0;
   const usa = h('button', { className: 'btn main', onclick: async () => {
     usa.disabled = true; usa.textContent = 'Scarico la lista…';
@@ -153,7 +153,7 @@ function favorite() {
 }
 function vlc() {
   if (!boot.vlc) return openSettings('Riproduzione');
-  invoke('open_vlc', { channel: player.channel }).then(() => { if (!room.active && player.playing && screen.dataset.state !== 'error') apply(false); }, toast);
+  invoke('open_vlc', { channel: player.channel, peer: !!player.channel.peer }).then(() => { if (!room.active && player.playing && screen.dataset.state !== 'error') apply(false); }, toast);
 }
 function volume(v = prefs.volume, muted = prefs.muted) {
   prefs.volume = video.volume = Math.min(1, Math.max(0, v));

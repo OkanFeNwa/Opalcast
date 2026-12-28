@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod glass;
 mod m3u;
 mod proxy;
 mod room;
@@ -32,6 +34,7 @@ fn boot(app: State<App>) -> Value {
     let store = app.store();
     json!({
         "proxy": app.proxy.base,
+        "peerProxy": app.proxy.peer_base,
         "lists": store.data.lists,
         "prefs": store.data.prefs,
         "version": env!("CARGO_PKG_VERSION"),
@@ -133,8 +136,8 @@ fn remove_list(app: State<App>, id: String) -> Res<Vec<List>> {
 }
 
 #[tauri::command]
-async fn probe(app: State<'_, App>, source: Source) -> Res<&'static str> {
-    app.proxy.probe(source).await
+async fn probe(app: State<'_, App>, source: Source, peer: bool) -> Res<&'static str> {
+    app.proxy.probe(source, peer).await
 }
 
 fn vlc() -> Option<PathBuf> {
@@ -143,7 +146,11 @@ fn vlc() -> Option<PathBuf> {
 }
 
 #[tauri::command(async)]
-fn open_vlc(channel: Channel) -> Res<()> {
+fn open_vlc(channel: Channel, peer: bool) -> Res<()> {
+    // VLC segue redirect e playlist senza i nostri limiti: niente canali non fidati.
+    if peer {
+        return Err("Questo canale arriva dalla stanza: per aprirlo in VLC deve essere nelle tue liste".into());
+    }
     if !m3u::is_http(&channel.url) {
         return Err("Indirizzo non valido".into());
     }
@@ -203,25 +210,6 @@ async fn room_report(app: State<'_, App>, report: Report) -> Res<()> {
     Ok(())
 }
 
-/// Windows spegne l'acrilico nelle finestre non attive: per la cornice resta sempre attiva.
-#[cfg(windows)]
-fn keep_glass(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM}, Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute}, UI::{Shell::{DefSubclassProc, SetWindowSubclass}, WindowsAndMessaging::{SendMessageW, WM_NCACTIVATE}}};
-    unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM, _: usize, _: usize) -> LRESULT {
-        unsafe { DefSubclassProc(w, msg, if msg == WM_NCACTIVATE { 1 } else { a }, b) }
-    }
-    // Sicuro: setup gira sul thread della finestra e proc vive quanto il programma.
-    let hwnd = window.hwnd()?.0;
-    unsafe {
-        SetWindowSubclass(hwnd, Some(proc), 1, 0);
-        SendMessageW(hwnd, WM_NCACTIVATE, 1, 0);
-        // 0xBBGGRR: lo stesso bordo di Opaline, invece del colore scelto in Windows.
-        let edge = 0x5C4048u32;
-        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR as u32, (&raw const edge).cast(), 4);
-    }
-    Ok(())
-}
-
 pub fn run() {
     // Cartella dati alternativa: serve a provare due copie sullo stesso PC.
     let custom_dir = std::env::var_os("OPALCAST_DATA").map(PathBuf::from);
@@ -249,7 +237,7 @@ pub fn run() {
             });
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
-                keep_glass(&window)?;
+                glass::keep(&window)?;
             }
             Ok(())
         })
