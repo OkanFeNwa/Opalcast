@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bozze: grafica, icone e nomi</title>
+<style>
+*{box-sizing:border-box;margin:0}
+:root{--acc:#CFC4FF;--txt:#F4F1FA;--dim:#B9B4C6;--line:rgba(255,255,255,.12)}
+body{background:#17141F;color:var(--txt);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;padding:32px 24px 56px}
+main{max-width:1240px;margin:auto}
+h1{font-size:26px;font-weight:600}
+h2{font-size:18px;font-weight:600;margin:44px 0 14px}
+p.sub{color:var(--dim);margin-top:4px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+.desk{margin-top:22px;padding:38px;border-radius:18px;position:relative;overflow:hidden;background:#0b0a12}
+.desk svg.wall{position:absolute;inset:0;width:100%;height:100%}
+.win{position:relative;display:grid;grid-template-columns:272px 1fr;height:680px;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,.16);background:rgba(16,16,20,.55);backdrop-filter:blur(38px) saturate(1.3);box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.side{background:rgba(0,0,0,.3);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.brand{display:flex;align-items:center;gap:10px;padding:14px 16px;font-weight:600}
+.brand svg{width:22px;height:22px}
+.search{margin:0 12px 10px;display:flex;gap:8px;align-items:center;border:1px solid var(--line);background:rgba(255,255,255,.05);border-radius:7px;padding:7px 10px}
+.search input{all:unset;flex:1;min-width:0;color:var(--txt)}
+.search input::placeholder{color:var(--dim)}
+.chips{display:flex;gap:6px;padding:0 12px 12px}
+.chip{border:1px solid rgba(255,255,255,.25);border-radius:7px;padding:4px 10px;font-size:13px}
+.chip.on{background:rgba(207,196,255,.35);border-color:#A994FF}
+.list{overflow:auto;flex:1;padding:0 8px 10px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
+details{margin-bottom:2px}
+summary{list-style:none;cursor:pointer;display:flex;align-items:center;padding:8px;border-radius:6px;font-weight:600}
+summary::-webkit-details-marker{display:none}
+summary:hover,.ch:hover{background:rgba(255,255,255,.07)}
+summary::before{content:"";width:6px;height:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 11px 0 3px}
+details[open] summary::before{transform:rotate(45deg)}
+summary span{margin-left:auto;color:var(--dim);font-weight:400;font-size:13px}
+.ch{display:flex;width:100%;align-items:center;gap:10px;padding:6px 8px;border-radius:6px;text-align:left}
+.ch.on{background:rgba(207,196,255,.18)}
+.ch i{font-style:normal;font-size:11px;font-weight:700;width:34px;height:26px;border-radius:5px;display:grid;place-items:center;background:rgba(255,255,255,.1);flex:none}
+.ch b{margin-left:auto;color:var(--acc);font-weight:400}
+.lists{border-top:1px solid var(--line);padding:10px 14px;display:flex;align-items:center;justify-content:space-between}
+
+.stage{display:flex;flex-direction:column;min-width:0;min-height:0}
+.top{height:48px;display:flex;align-items:center;padding-left:18px;background:rgba(0,0,0,.3)}
+.top .together{margin-left:auto;margin-right:12px;display:flex;gap:8px;align-items:center}
+.dot{width:7px;height:7px;border-radius:50%;background:#8FE3B4}
+.wb{width:44px;height:48px;color:var(--dim)}
+.video{position:relative;flex:1;margin:12px;border-radius:10px;overflow:hidden;background:#241b45;min-height:0}
+.video>svg{width:100%;height:100%;display:block}
+.glass{background:rgba(16,16,20,.52);backdrop-filter:blur(26px) saturate(1.3);border:1px solid rgba(255,255,255,.16);border-radius:12px}
+.bar{position:absolute;left:16px;right:16px;bottom:16px;padding:11px 14px;display:flex;align-items:center;gap:14px}
+.bar small{color:var(--dim);display:block}
+.play{width:40px;height:40px;border-radius:50%;background:var(--acc);color:#1d1638;display:grid;place-items:center}
+.sp{flex:1}
+.vol{width:90px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--acc) 65%,rgba(255,255,255,.25) 65%)}
+.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pop{position:absolute;right:16px;top:16px;width:290px;padding:16px}
+.pop[hidden]{display:none}
+.pop h3{font-size:15px;font-weight:600;margin-bottom:10px}
+.code{display:flex;justify-content:space-between;align-items:center;background:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:7px;padding:7px 8px 7px 11px;margin-bottom:12px;font-family:Consolas,monospace}
+.who{display:flex;align-items:center;gap:9px;padding:5px 0}
+.who i{font-style:normal;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#1d1638;background:var(--acc)}
+.who:nth-of-type(3) i{background:#F3A8C8}
+.who span{margin-left:auto;color:var(--dim);font-size:13px}
+
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.card{border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.04);padding:20px}
+.card .big{width:112px;height:112px;display:block}
+.sizes{display:flex;gap:12px;align-items:center;margin:16px 0 12px}
+.card strong{font-size:16px;font-weight:600;display:block}
+.card p{color:var(--dim);margin-top:4px}
+.name strong{font-size:24px}
+@media(max-width:900px){.grid{grid-template-columns:1fr 1fr}.desk{padding:12px}.win{grid-template-columns:1fr;height:auto}.side{height:380px}.video{flex:none;height:420px}.vol{display:none}}
+@media(max-width:480px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="A" viewBox="0 0 256 256"><rect width="256" height="256" rx="60" fill="#3B2A63"/><circle cx="100" cy="128" r="62" fill="#F3A8C8"/><circle cx="156" cy="128" r="62" fill="#CFC4FF" fill-opacity=".8"/><path d="M116 101v54l44-27z" fill="#33246B" stroke="#33246B" stroke-width="8" stroke-linejoin="round"/></symbol>
+  <symbol id="B" viewBox="0 0 256 256"><rect width="256" height="256" rx="60" fill="#3B2A63"/><rect x="42" y="56" width="136" height="98" rx="22" fill="#F3A8C8"/><rect x="78" y="100" width="136" height="98" rx="22" fill="#CFC4FF" fill-opacity=".8"/><path d="M132 126v46l38-23z" fill="#33246B" stroke="#33246B" stroke-width="7" stroke-linejoin="round"/></symbol>
+  <symbol id="C" viewBox="0 0 256 256"><rect width="256" height="256" rx="60" fill="#3B2A63"/><path d="M88 46l40 44 40-44" fill="none" stroke="#F3A8C8" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><rect x="44" y="84" width="168" height="120" rx="30" fill="#CFC4FF" fill-opacity=".85"/><rect x="66" y="106" width="124" height="76" rx="15" fill="#33246B"/><circle cx="112" cy="144" r="14" fill="#F3A8C8"/><circle cx="146" cy="144" r="14" fill="#CFC4FF"/></symbol>
+  <symbol id="D" viewBox="0 0 256 256"><rect width="256" height="256" rx="60" fill="#3B2A63"/><g fill="none" stroke-width="20" stroke-linecap="round"><path d="M82 82a65 65 0 0 0 0 92" stroke="#F3A8C8"/><path d="M52 52a107 107 0 0 0 0 152" stroke="#F3A8C8" stroke-opacity=".5"/><path d="M174 82a65 65 0 0 1 0 92" stroke="#CFC4FF"/><path d="M204 52a107 107 0 0 1 0 152" stroke="#CFC4FF" stroke-opacity=".5"/></g><path d="M114 102v52l42-26z" fill="#fff" stroke="#fff" stroke-width="8" stroke-linejoin="round"/></symbol>
+</svg>
+<main>
+<h1>Bozze per il player IPTV</h1>
+<p class="sub">Stesso vetro di Opaline: tinta #101014, fasce più scure, bordi sottili, accento lavanda. Canali e persone sono di esempio.</p>
+
+<div class="desk">
+  <svg class="wall" viewBox="0 0 1200 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g fill="none" stroke-width="34"><circle cx="160" cy="620" r="230" stroke="#6F5BD0"/><circle cx="160" cy="620" r="390" stroke="#3E3489"/><circle cx="1010" cy="90" r="210" stroke="#C767AF"/><circle cx="1010" cy="90" r="370" stroke="#6b3a78"/><circle cx="640" cy="780" r="250" stroke="#c9a864"/></g></svg>
+  <div class="win">
+    <aside class="side">
+      <div class="brand"><svg><use href="#A"/></svg>Opalcast</div>
+      <label class="search"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input placeholder="Cerca un canale" aria-label="Cerca un canale"></label>
+      <div class="chips"><button class="chip on">Tutti</button><button class="chip">Preferiti</button><button class="chip">Recenti</button></div>
+      <div class="list">
+        <details open><summary>Notizie<span>84</span></summary>
+          <button class="ch on"><i>N24</i>News 24 Live<b>★</b></button>
+          <button class="ch"><i>WR</i>World Report</button>
+          <button class="ch"><i>BZ</i>Business Now</button>
+          <button class="ch"><i>MT</i>Meteo USA</button></details>
+        <details open><summary>Sport<span>31</span></summary>
+          <button class="ch"><i>SP</i>Sport Central<b>★</b></button>
+          <button class="ch"><i>MX</i>Motor Extra</button></details>
+        <details><summary>Film<span>57</span></summary><button class="ch"><i>CC</i>Cinema Classic</button></details>
+        <details><summary>Musica<span>42</span></summary><button class="ch"><i>MU</i>Music Box</button></details>
+        <details><summary>Documentari<span>26</span></summary><button class="ch"><i>NA</i>Natura</button></details>
+      </div>
+      <div class="lists"><span>2 liste attive<br><small style="color:var(--dim)">USA, Italia</small></span><button class="chip">Gestisci</button></div>
+    </aside>
+    <section class="stage">
+      <div class="top"><button class="chip on together" id="t" aria-expanded="true"><span class="dot"></span>Guarda insieme</button><button class="wb" aria-label="Riduci">─</button><button class="wb" aria-label="Ingrandisci">▢</button><button class="wb" aria-label="Chiudi">✕</button></div>
+      <div class="video">
+        <svg viewBox="0 0 900 560" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#2b2360"/><stop offset=".55" stop-color="#b0608f"/><stop offset="1" stop-color="#f0b48a"/></linearGradient></defs><rect width="900" height="560" fill="url(#s)"/><circle cx="450" cy="330" r="62" fill="#ffe2b8"/><path d="M0 390l130-90 120 70 150-130 170 140 130-80 200 110v150H0z" fill="#4a2c62"/><path d="M0 460l180-70 190 60 210-80 320 90v100H0z" fill="#251741"/></svg>
+        <div class="pop glass" id="p"><h3>Stanza aperta</h3><div class="code">opal-7fk2-q9mx<button class="chip" style="font-family:'Segoe UI'">Copia</button></div><div class="who"><i>T</i>Tu</div><div class="who"><i>M</i>Marco<span>sincronizzato</span></div></div>
+        <div class="bar glass"><button class="play" id="pl" aria-label="Pausa"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path id="pp" d="M3 2h3.5v12H3zM9.5 2H13v12H9.500z"/></svg></button><div>News 24 Live<small id="st">In diretta · Notizie</small></div><div class="sp"></div><svg class="ic" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM17 9a4 4 0 0 1 0 6"/></svg><div class="vol"></div><button aria-label="Preferito" style="color:var(--acc);font-size:19px">★</button><button aria-label="Schermo intero"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<h2>Icone</h2>
+<div class="grid" id="icons"></div>
+
+<h2>Nomi</h2>
+<div class="grid">
+  <div class="card name"><strong>Opalcast</strong><p>Parente diretto di Opaline, suona internazionale.</p></div>
+  <div class="card name"><strong>Controluce</strong><p>La luce che attraversa il vetro, come uno schermo acceso.</p></div>
+  <div class="card name"><strong>Visavì</strong><p>Faccia a faccia: mette al centro la visione in due.</p></div>
+  <div class="card name"><strong>Vetrina</strong><p>Il vetro dell'interfaccia e i canali in mostra.</p></div>
+</div>
+</main>
+<script>
+const I=[['A','1. Incontro','Due cerchi di vetro si sovrappongono e formano il play.'],['B','2. Due schermi','La più vicina all\'icona di Opaline.'],['C','3. Televisore','Subito riconoscibile come TV, più giocosa.'],['D','4. Segnale','Onde da due lati verso lo stesso play.']];
+icons.innerHTML=I.map(([k,n,d])=>`<div class="card"><svg class="big"><use href="#${k}"/></svg><div class="sizes">${[48,32,16].map(s=>`<svg width="${s}" height="${s}"><use href="#${k}"/></svg>`).join('')}</div><strong>${n}</strong><p>${d}</p></div>`).join('');
+t.onclick=()=>{p.hidden=!p.hidden;t.setAttribute('aria-expanded',!p.hidden)};
+let on=true;pl.onclick=()=>{on=!on;pp.setAttribute('d',on?'M3 2h3.5v12H3zM9.5 2H13v12H9.500z':'M4 2l10 6-10 6z');pl.setAttribute('aria-label',on?'Pausa':'Riproduci');st.textContent=on?'In diretta · Notizie':'In pausa per entrambi'};
+</script>
+</body>
+</html>

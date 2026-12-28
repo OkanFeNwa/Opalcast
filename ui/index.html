@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Opalcast</title>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/hls.min.js" defer></script>
+<script src="vendor/mpegts.js" defer></script>
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM17 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM17 10l4 4M21 10l-4 4"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 4l2.500 5.200 5.500.8-4 4 1 5.700-5-2.700-5 2.700 1-5.700-4-4 5.500-.8z"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="6.500" y="6.500" width="11" height="11" rx="1.500"/></symbol>
+  <symbol id="i-vlc" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5"/></symbol>
+</svg>
+
+<aside id="side">
+  <div class="brand" data-tauri-drag-region><img src="icona.svg" alt="" width="24" height="24">Opalcast</div>
+  <label class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Cerca un canale" aria-label="Cerca un canale" autocomplete="off" spellcheck="false"></label>
+  <div class="chips" id="tabs" role="group" aria-label="Mostra">
+    <button class="chip" data-tab="all">Tutti</button><button class="chip" data-tab="favorites">Preferiti</button><button class="chip" data-tab="recents">Recenti</button>
+  </div>
+  <nav id="menu" aria-label="Canali"></nav>
+  <div class="foot"><span id="summary"></span><button class="icon" id="open-settings" aria-label="Impostazioni" title="Impostazioni (Ctrl+,)"><svg><use href="#i-gear"/></svg></button></div>
+</aside>
+
+<main id="stage">
+  <header data-tauri-drag-region>
+    <button class="chip" id="room-toggle" aria-expanded="false" aria-controls="room"><i class="dot"></i><span>Guarda insieme</span><svg class="chev"><use href="#i-up"/></svg></button>
+    <div class="wb"><button id="w-min" aria-label="Riduci"><svg><use href="#i-min"/></svg></button><button id="w-max" aria-label="Ingrandisci"><svg><use href="#i-max"/></svg></button><button id="w-close" aria-label="Chiudi"><svg><use href="#i-x"/></svg></button></div>
+  </header>
+  <section id="screen" data-state="empty">
+    <video id="video" playsinline></video>
+    <div id="cover"></div>
+    <section id="room" class="glass" aria-label="Guarda insieme" inert></section>
+    <div id="bar" class="glass">
+      <button id="play" aria-label="Riproduci"><svg><use href="#i-play"/></svg></button>
+      <div class="now"><b id="now-name"></b><small id="now-info"></small></div>
+      <button class="icon" id="mute" aria-label="Muto" title="Muto (M)"><svg><use href="#i-sound"/></svg></button>
+      <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume">
+      <button class="icon" id="star" aria-label="Preferito" title="Preferito (S)"><svg><use href="#i-star"/></svg></button>
+      <button class="icon" id="vlc" aria-label="Apri in VLC" title="Apri in VLC"><svg><use href="#i-vlc"/></svg></button>
+      <button class="icon" id="full" aria-label="Schermo intero" title="Schermo intero (F)"><svg><use href="#i-full"/></svg></button>
+    </div>
+  </section>
+</main>
+<dialog id="settings" class="glass" aria-label="Impostazioni"></dialog>
+<div id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>

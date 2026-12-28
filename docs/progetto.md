@@ -1,0 +1,33 @@
+# Opalcast: progetto
+
+**Scopo.** Vedere la TV via internet da liste M3U proprie, da soli o in due, con un'app da condividere facilmente con altri.
+
+## Cosa fa
+- Più liste insieme, da link o file, attivabili una per una. Un solo menù per categorie, senza doppioni, con ricerca, preferiti e recenti.
+- Vetro come Opaline: acrilico di Windows, tinta `#101014`, fasce più scure, bordi bianchi sottili, accento lavanda `#CFC4FF`.
+- Animazioni brevi, disattivabili, che rispettano la preferenza di Windows.
+- Stanza a due con invito: pausa, play e cambio canale valgono per entrambi. Il pannello si può comprimere.
+- Impostazioni: liste, riproduzione, aspetto, stanza, scorciatoie, dati, informazioni.
+- Icona: televisore.
+
+## Cosa non fa
+Guida TV, registrazione, login Xtream. L'app non contiene canali. Android viene dopo il PC.
+
+## Approcci considerati
+| Approccio | Pro | Contro |
+|---|---|---|
+| **Tauri 2 + hls.js/mpegts.js (scelto)** | vetro e animazioni semplici, installer leggero, riusabile su Android | i formati vecchi (MPEG-2, AC-3) vanno aperti in VLC |
+| libVLC nella finestra | legge tutto | comandi traslucidi sopra il video molto difficili |
+| egui/Slint | niente HTML | resa inferiore, video da integrare a mano |
+
+## Parti
+- `src-tauri/src/m3u.rs`: lettura delle liste.
+- `src-tauri/src/store.rs`: salvataggi (scrittura atomica).
+- `src-tauri/src/proxy.rs`: server su `127.0.0.1` con porta casuale e token; aggira CORS, applica User-Agent e Referer, riscrive le playlist HLS.
+- `src-tauri/src/room.rs`: stanza su iroh. Chi crea la stanza ordina i comandi; l'ospite si allinea alla sua posizione.
+- `ui/`: interfaccia statica, senza framework né passaggi di build.
+
+## Regole di sicurezza
+- Liste e messaggi dell'altra persona sono dati non fidati: solo `http/https`, mai HTML.
+- I canali ricevuti dalla stanza non possono raggiungere indirizzi locali o privati, nemmeno tramite redirect o DNS.
+- L'invito contiene l'identità della stanza e un segreto casuale di 128 bit; una terza persona viene rifiutata.

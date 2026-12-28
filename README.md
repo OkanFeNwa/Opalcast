@@ -1,0 +1,41 @@
+<img src="docs/icona.svg" width="96" alt="">
+
+# Opalcast
+
+Lettore IPTV per Windows, scritto in Rust con Tauri. Più liste in un solo menù, interfaccia traslucida e una stanza per guardare insieme a un'altra persona.
+
+![Opalcast](docs/schermata.png)
+
+## Installazione
+1. Scarica `Opalcast_…_x64-setup.exe` dalla pagina [Releases](https://github.com/OkanFeNwa/Opalcast/releases/latest).
+2. Aprilo. L'installer non ha una firma digitale, quindi Windows può mostrare un avviso di SmartScreen: scegli **Ulteriori informazioni → Esegui comunque** solo se lo hai scaricato da qui.
+
+Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire diverso).
+
+## Cosa fa
+- **Liste:** aggiungi quante liste M3U vuoi, da link o da file. I canali finiscono in un solo menù per categorie, senza doppioni.
+- **Menù:** ricerca, preferiti e recenti.
+- **Guarda insieme:** crea una stanza, manda l'invito e guardate lo stesso canale. Pausa, ripresa e cambio canale valgono per entrambi.
+- **Impostazioni:** qualità, memoria di riserva, sottotitoli, colore, intensità del vetro, animazioni e altro.
+- **Canali con formati vecchi:** si aprono in VLC con un clic, se è installato.
+
+## Privacy
+- Liste e preferenze restano sul tuo PC.
+- Nella stanza il collegamento è diretto e cifrato: l'altra persona può vedere il tuo indirizzo IP e riceve l'indirizzo del canale, che nelle liste personali può contenere le credenziali. Se le due reti non riescono a parlarsi, i comandi cifrati passano dai server pubblici di [iroh](https://www.iroh.computer/). Il video non passa mai dalla stanza.
+
+## Contenuti
+Opalcast non contiene né distribuisce canali: riproduce le liste che aggiungi tu. Il pulsante "Aggiungi la lista USA" scarica quella pubblica di [iptv-org](https://github.com/iptv-org/iptv), un progetto separato. Usa solo trasmissioni autorizzate.
+
+## Compilare
+Servono Rust, i Build Tools di Visual Studio e Node.js.
+
+```powershell
+npx "@tauri-apps/cli@2.13.1" build
+```
+
+I test si avviano da `src-tauri` con `cargo test`. `cargo test -- --ignored` prova anche la stanza via internet.
+
+Per la struttura del codice vedi [docs/progetto.md](docs/progetto.md).
+
+## Licenza
+[MIT](LICENSE). hls.js e mpegts.js, in `ui/vendor`, sono sotto licenza Apache 2.0.

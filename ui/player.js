@@ -1,0 +1,138 @@
+import { $, boot, invoke, prefs } from './core.js';
+
+const video = $('video');
+const BUFFER = { basso: [2, 12], normal: [3, 30], alto: [6, 60] };
+let engine = null, kind = '', session = 0, watchdog, pausedAt = 0;
+
+export const player = { channel: null, playing: false, onstate() {} };
+
+const source = ch => ({ u: ch.url, a: ch.ua ?? '', r: ch.referer ?? '', p: ch.peer ? 1 : 0 });
+const isLive = () => kind === 'hls' && !!engine?.levels?.[engine.currentLevel]?.details?.live;
+
+function set(state, info) {
+  document.body.toggleAttribute('data-playing', state === 'on' && player.playing);
+  player.onstate(state, info);
+}
+
+function stop() {
+  session++;
+  clearTimeout(watchdog);
+  engine?.destroy();
+  engine = null;
+  video.playbackRate = 1;
+  video.removeAttribute('src');
+  video.load();
+}
+
+function fail(text) {
+  stop();
+  set('error', text);
+}
+
+const REASONS = { 401: 'Il canale richiede un accesso.', 403: 'Il canale rifiuta il collegamento: può essere bloccato nel tuo paese.', 404: 'Il canale non esiste più a questo indirizzo.', 451: 'Il canale non è disponibile nel tuo paese.', 502: 'Il server del canale non è raggiungibile.' };
+
+export async function open(channel, playing = true) {
+  stop();
+  const mine = session;
+  Object.assign(player, { channel, playing });
+  set('loading');
+  watchdog = setTimeout(() => fail('Il canale non risponde.'), 30000);
+  const src = source(channel);
+  const url = `${boot.proxy}?${new URLSearchParams(src)}`;
+  try {
+    kind = /\.m3u8($|[?#])/i.test(channel.url) ? 'hls' : await invoke('probe', { source: src });
+  } catch (e) {
+    if (mine === session) fail(REASONS[/\d{3}$/.exec(e)?.[0]] ?? `${e}.`);
+    return;
+  }
+  if (mine !== session) return;
+  if (kind === 'hls') openHls(url);
+  else if (kind === 'ts' || kind === 'flv') openStream(url);
+  else video.src = url;
+  if (player.playing) video.play().catch(() => {});
+}
+
+function openHls(url) {
+  const [sync, length] = BUFFER[prefs.settings.buffer] ?? BUFFER.normal;
+  const hls = engine = new Hls({ liveSyncDurationCount: sync, maxBufferLength: length, backBufferLength: 60, enableCEA708Captions: prefs.settings.subs, enableWebVTT: prefs.settings.subs, enableIMSC1: prefs.settings.subs });
+  let recovered = false;
+  hls.on(Hls.Events.MANIFEST_PARSED, limitQuality);
+  hls.on(Hls.Events.ERROR, (_, e) => {
+    if (!e.fatal || hls !== engine) return;
+    if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered && !/codec/i.test(e.details)) {
+      recovered = true;
+      return hls.recoverMediaError();
+    }
+    fail(e.type === Hls.ErrorTypes.NETWORK_ERROR
+      ? REASONS[e.response?.code] ?? 'Il canale non risponde.'
+      : 'Il formato video di questo canale non è supportato qui.');
+  });
+  hls.loadSource(url);
+  hls.attachMedia(video);
+}
+
+export function limitQuality() {
+  if (kind !== 'hls' || !engine) return;
+  const max = prefs.settings.quality;
+  const fits = engine.levels.map((l, i) => [l.height, i]).filter(([height]) => height && height <= max).sort((a, b) => a[0] - b[0]);
+  engine.autoLevelCapping = max && fits.length ? fits.at(-1)[1] : -1;
+}
+
+function openStream(url) {
+  const p = engine = mpegts.createPlayer({ type: kind === 'ts' ? 'mpegts' : 'flv', isLive: true, url, cors: true }, { autoCleanupSourceBuffer: true });
+  p.on(mpegts.Events.ERROR, (type, detail, info) => {
+    if (p !== engine) return;
+    fail(type === mpegts.ErrorTypes.NETWORK_ERROR ? REASONS[info?.code] ?? 'La trasmissione si è interrotta.' : 'Il formato video di questo canale non è supportato qui.');
+  });
+  p.attachMediaElement(video);
+  p.load();
+}
+
+/** Applica play o pausa. Le azioni dell'utente passano da app.js, che le condivide con la stanza. */
+export function apply(playing) {
+  player.playing = playing;
+  if (!playing) {
+    pausedAt = Date.now();
+    video.pause();
+  } else {
+    // Un flusso continuo non si può riprendere dopo una pausa lunga: si torna in diretta.
+    if (!engine && !video.src || (engine && kind !== 'hls' && Date.now() - pausedAt > 15000)) return open(player.channel);
+    if (isLive() && video.seekable.length && video.currentTime < video.seekable.start(0)) video.currentTime = engine.liveSyncPosition ?? video.seekable.end(0);
+    video.play().catch(() => {});
+  }
+  set($('screen').dataset.state === 'on' ? 'on' : 'loading');
+}
+
+video.addEventListener('playing', () => { clearTimeout(watchdog); set('on', video.videoWidth ? '' : 'audio'); });
+video.addEventListener('resize', () => { if ($('screen').dataset.state === 'on') set('on', video.videoWidth ? '' : 'audio'); });
+// Se l'utente ha messo in pausa durante il caricamento, il canale è comunque pronto.
+video.addEventListener('loadeddata', () => { if (!player.playing) { clearTimeout(watchdog); video.pause(); set('on', video.videoWidth ? '' : 'audio'); } });
+video.addEventListener('error', () => { if (!engine && video.getAttribute('src')) fail('Il formato video di questo canale non è supportato qui.'); });
+
+/** Punto di riproduzione da confrontare con quello dell'altra persona. */
+export function position() {
+  if (video.readyState < 2) return null;
+  if (kind === 'file') return Number.isFinite(video.duration) ? { kind: 'vod', at: video.currentTime } : null;
+  if (kind !== 'hls' || !engine) return null;
+  if (!isLive()) return { kind: 'vod', at: video.currentTime };
+  const date = engine.playingDate?.getTime();
+  return date ? { kind: 'pdt', at: date / 1000 } : { kind: 'lag', at: engine.latency };
+}
+
+let lastJump = 0;
+/** Si avvicina alla posizione dell'altro: piccole differenze con la velocità, grandi con un salto. */
+export function follow(theirs) {
+  const mine = position();
+  if (!mine || mine.kind !== theirs.kind || !video.seekable.length) return;
+  const ahead = mine.kind === 'lag' ? theirs.at - mine.at : mine.at - theirs.at;
+  const gap = Math.abs(ahead);
+  if (!Number.isFinite(gap)) return;
+  if (gap < 0.35) { video.playbackRate = 1; return; }
+  if (gap < 2.5 && player.playing) { video.playbackRate = ahead > 0 ? 0.94 : 1.06; return; }
+  video.playbackRate = 1;
+  if (Date.now() - lastJump < 6000) return;
+  lastJump = Date.now();
+  const end = video.seekable.end(video.seekable.length - 1);
+  video.currentTime = Math.min(Math.max(video.currentTime - ahead, video.seekable.start(0)), Math.max(end - 1, 0));
+}
+export const release = () => { video.playbackRate = 1; };

@@ -1,0 +1,262 @@
+mod m3u;
+mod proxy;
+mod room;
+mod store;
+
+use m3u::Channel;
+use proxy::{Proxy, Source};
+use room::{Action, Report, Room};
+use serde_json::{Value, json};
+use std::{path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard}, time::SystemTime};
+use store::{List, Store};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+type Res<T> = Result<T, String>;
+
+struct App {
+    store: Mutex<Store>,
+    proxy: Proxy,
+    room: tokio::sync::Mutex<Option<Room>>,
+}
+
+impl App {
+    fn store(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[tauri::command]
+fn boot(app: State<App>) -> Value {
+    let store = app.store();
+    json!({
+        "proxy": app.proxy.base,
+        "lists": store.data.lists,
+        "prefs": store.data.prefs,
+        "version": env!("CARGO_PKG_VERSION"),
+        "vlc": vlc().is_some(),
+    })
+}
+
+#[tauri::command(async)]
+fn channels(app: State<App>) -> Vec<Channel> {
+    app.store().channels()
+}
+
+#[tauri::command(async)]
+fn save_prefs(app: State<App>, prefs: Value) -> Res<()> {
+    let mut store = app.store();
+    store.data.prefs = prefs;
+    store.save()
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+async fn read_source(app: &App, source: &str) -> Res<String> {
+    if m3u::is_http(source) {
+        return app.proxy.download(source).await;
+    }
+    let bytes = tokio::task::spawn_blocking({
+        let path = source.to_string();
+        move || std::fs::read(path)
+    }).await.map_err(|e| e.to_string())?.map_err(|_| "Impossibile leggere il file".to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn add(app: &App, name: String, source: String) -> Res<Vec<List>> {
+    if app.store().data.lists.iter().any(|l| l.source == source) {
+        return Err("Questa lista c'è già".into());
+    }
+    let text = read_source(app, &source).await?;
+    let id = data_encoding::HEXLOWER.encode(&rand::random::<[u8; 8]>());
+    let mut store = app.store();
+    store.put(List { id, name, source, enabled: true, count: 0, updated: now() }, &text)?;
+    Ok(store.data.lists.clone())
+}
+
+#[tauri::command]
+async fn add_list(app: State<'_, App>, name: String, url: String) -> Res<Vec<List>> {
+    let url = url.trim().to_string();
+    if !m3u::is_http(&url) {
+        return Err("Il link deve iniziare con http:// o https://".into());
+    }
+    let name = match name.trim() {
+        "" => reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default(),
+        n => n.to_string(),
+    };
+    add(&app, name, url).await
+}
+
+#[tauri::command]
+async fn add_file(handle: AppHandle, app: State<'_, App>, name: String) -> Res<Option<Vec<List>>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handle.dialog().file().add_filter("Liste M3U", &["m3u", "m3u8"]).pick_file(move |f| drop(tx.send(f)));
+    let Ok(Some(file)) = rx.await else { return Ok(None) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let name = match name.trim() {
+        "" => path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+        n => n.to_string(),
+    };
+    add(&app, name, path.to_string_lossy().into_owned()).await.map(Some)
+}
+
+#[tauri::command]
+async fn refresh_list(app: State<'_, App>, id: String) -> Res<Vec<List>> {
+    let source = app.store().data.lists.iter().find(|l| l.id == id).map(|l| l.source.clone()).ok_or("Lista non trovata")?;
+    let text = read_source(&app, &source).await?;
+    let mut store = app.store();
+    // Può essere stata rimossa o disattivata durante il download.
+    if let Some(list) = store.data.lists.iter().find(|l| l.id == id).cloned() {
+        store.put(List { updated: now(), ..list }, &text)?;
+    }
+    Ok(store.data.lists.clone())
+}
+
+#[tauri::command(async)]
+fn enable_list(app: State<App>, id: String, enabled: bool) -> Res<Vec<List>> {
+    let mut store = app.store();
+    if let Some(l) = store.data.lists.iter_mut().find(|l| l.id == id) {
+        l.enabled = enabled;
+    }
+    store.save()?;
+    Ok(store.data.lists.clone())
+}
+
+#[tauri::command(async)]
+fn remove_list(app: State<App>, id: String) -> Res<Vec<List>> {
+    let mut store = app.store();
+    store.remove(&id)?;
+    Ok(store.data.lists.clone())
+}
+
+#[tauri::command]
+async fn probe(app: State<'_, App>, source: Source) -> Res<&'static str> {
+    app.proxy.probe(source).await
+}
+
+fn vlc() -> Option<PathBuf> {
+    ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os)
+        .map(|p| PathBuf::from(p).join("VideoLAN/VLC/vlc.exe")).find(|p| p.exists())
+}
+
+#[tauri::command(async)]
+fn open_vlc(channel: Channel) -> Res<()> {
+    if !m3u::is_http(&channel.url) {
+        return Err("Indirizzo non valido".into());
+    }
+    let mut cmd = Command::new(vlc().ok_or("VLC non è installato")?);
+    cmd.arg(&channel.url);
+    if !channel.ua.is_empty() { cmd.arg(format!(":http-user-agent={}", channel.ua)); }
+    if !channel.referer.is_empty() { cmd.arg(format!(":http-referrer={}", channel.referer)); }
+    cmd.spawn().map(drop).map_err(|e| format!("VLC non si è aperto: {e}"))
+}
+
+#[tauri::command(async)]
+fn open_link(handle: AppHandle, app: State<App>, what: &str) -> Res<()> {
+    let opener = handle.opener();
+    match what {
+        "data" => opener.open_path(app.store().dir.to_string_lossy(), None::<&str>),
+        "vlc" => opener.open_url("https://www.videolan.org/vlc/", None::<&str>),
+        _ => opener.open_url(env!("CARGO_PKG_REPOSITORY"), None::<&str>),
+    }.map_err(|e| e.to_string())
+}
+
+fn emitter(handle: AppHandle) -> Arc<dyn Fn(room::Event) + Send + Sync> {
+    Arc::new(move |event| drop(handle.emit("room", event)))
+}
+
+#[tauri::command]
+async fn room_create(handle: AppHandle, app: State<'_, App>, name: String, channel: Option<Channel>, playing: bool) -> Res<String> {
+    let mut slot = app.room.lock().await;
+    *slot = None;
+    let (room, invite) = room::create(name, channel, playing, emitter(handle)).await?;
+    *slot = Some(room);
+    Ok(invite)
+}
+
+#[tauri::command]
+async fn room_join(handle: AppHandle, app: State<'_, App>, name: String, invite: String) -> Res<()> {
+    let mut slot = app.room.lock().await;
+    *slot = None;
+    *slot = Some(room::join(&invite, name, emitter(handle)).await?);
+    Ok(())
+}
+
+#[tauri::command]
+async fn room_leave(app: State<'_, App>) -> Res<()> {
+    *app.room.lock().await = None;
+    Ok(())
+}
+
+#[tauri::command]
+async fn room_action(app: State<'_, App>, action: Action) -> Res<()> {
+    if let Some(room) = &*app.room.lock().await { room.action(action) }
+    Ok(())
+}
+
+#[tauri::command]
+async fn room_report(app: State<'_, App>, report: Report) -> Res<()> {
+    if let Some(room) = &*app.room.lock().await { room.report(report) }
+    Ok(())
+}
+
+/// Windows spegne l'acrilico nelle finestre non attive: per la cornice resta sempre attiva.
+#[cfg(windows)]
+fn keep_glass(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM}, Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute}, UI::{Shell::{DefSubclassProc, SetWindowSubclass}, WindowsAndMessaging::{SendMessageW, WM_NCACTIVATE}}};
+    unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM, _: usize, _: usize) -> LRESULT {
+        unsafe { DefSubclassProc(w, msg, if msg == WM_NCACTIVATE { 1 } else { a }, b) }
+    }
+    // Sicuro: setup gira sul thread della finestra e proc vive quanto il programma.
+    let hwnd = window.hwnd()?.0;
+    unsafe {
+        SetWindowSubclass(hwnd, Some(proc), 1, 0);
+        SendMessageW(hwnd, WM_NCACTIVATE, 1, 0);
+        // 0xBBGGRR: lo stesso bordo di Opaline, invece del colore scelto in Windows.
+        let edge = 0x5C4048u32;
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR as u32, (&raw const edge).cast(), 4);
+    }
+    Ok(())
+}
+
+pub fn run() {
+    // Cartella dati alternativa: serve a provare due copie sullo stesso PC.
+    let custom_dir = std::env::var_os("OPALCAST_DATA").map(PathBuf::from);
+    let mut builder = tauri::Builder::default();
+    if custom_dir.is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(move |app| {
+            let dir = match custom_dir {
+                Some(dir) => dir,
+                None => app.path().app_data_dir()?,
+            };
+            app.manage(App {
+                store: Mutex::new(Store::open(dir)?),
+                proxy: tauri::async_runtime::block_on(Proxy::start())?,
+                room: Default::default(),
+            });
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                keep_glass(&window)?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            boot, channels, save_prefs, add_list, add_file, refresh_list, enable_list, remove_list,
+            probe, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report
+        ])
+        .run(tauri::generate_context!())
+        .expect("avvio di Opalcast non riuscito");
+}
