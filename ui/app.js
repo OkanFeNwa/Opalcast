@@ -505,8 +505,11 @@ volume();
 side();
 await reload();
 // Le versioni fino alla 0.1.6 salvavano anche i canali ricevuti nella stanza.
-prefs.recents = prefs.recents.filter(c => !isBorrowed(c));
-if (isBorrowed(prefs.last)) prefs.last = null;
+if ([prefs.last, ...prefs.recents, ...prefs.favorites].some(isBorrowed)) {
+  for (const k of ['recents', 'favorites']) prefs[k] = prefs[k].filter(c => !isBorrowed(c));
+  if (isBorrowed(prefs.last)) prefs.last = null;
+  save();
+}
 if (prefs.settings.resume && prefs.last) open(pick(prefs.last));
 if (prefs.settings.autoRefresh) {
   const web = lists.all.filter(l => l.enabled && /^https?:/i.test(l.source));
