@@ -1,5 +1,5 @@
 //! Guida TV in formato XMLTV: scarica quelle dichiarate dalle liste e tiene solo le prossime ore.
-use crate::{m3u::{self, Channel}, proxy::Proxy};
+use crate::{m3u::{self, Channel}, proxy::{Proxy, is_public_url}};
 use futures_util::{StreamExt, stream};
 use quick_xml::{Reader, events::Event};
 use serde::{Deserialize, Serialize};
@@ -84,13 +84,14 @@ pub fn wanted(text: &str) -> Vec<String> {
     countries.iter().take(3).flat_map(|(code, _)| urls.iter().filter(|u| words(u).contains(code)).cloned().collect::<Vec<_>>()).take(MAX_FILES).collect()
 }
 
-/// Guide da scaricare. Vero se può stare nella rete di casa: scritta dall'utente, o sullo stesso server della lista.
+/// Guide da scaricare. Vero se può stare nella rete di casa: scritta dall'utente, o sullo stesso
+/// server di una lista con un IP di casa. Un nome non basta: chi lo gestisce può puntarlo o rimandarlo ovunque.
 pub fn sources(typed: Vec<String>, lists: &[(String, String)]) -> Vec<(String, bool)> {
-    let host = |url: &str| reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from));
+    let home = |url: &str| reqwest::Url::parse(url).ok().filter(|u| !is_public_url(u)).and_then(|u| u.host_str().map(String::from));
     let mut out: Vec<(String, bool)> = typed.into_iter().map(|u| (u, true)).collect();
     for (source, text) in lists {
         for url in wanted(text) {
-            let near = host(&url).is_some() && host(&url) == host(source);
+            let near = home(&url).is_some() && home(&url) == home(source);
             match out.iter_mut().find(|(u, _)| *u == url) {
                 Some(known) => known.1 |= near,
                 None => out.push((url, near)),
@@ -252,9 +253,10 @@ mod tests {
         let list = |url: &str| format!("#EXTM3U url-tvg=\"{url}\"\n#EXTINF:-1,A\nhttp://x/1");
         let out = sources(vec!["http://192.168.1.9/mia.xml".into()], &[
             ("https://altrove.example/l.m3u".into(), list("http://192.168.1.1/a.xml")),
+            ("https://altrove.example/l.m3u".into(), list("https://altrove.example/g.xml")),
             ("http://192.168.1.5:34400/l.m3u".into(), list("http://192.168.1.5:34400/g.xml")),
         ]);
-        assert_eq!(out.iter().map(|(_, near)| *near).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(out.iter().map(|(_, near)| *near).collect::<Vec<_>>(), [true, false, false, true]);
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/g.xml", server.local_addr().unwrap());
         let proxy = Proxy::start().await.unwrap();
