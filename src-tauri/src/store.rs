@@ -92,6 +92,16 @@ impl Store {
         self.save()
     }
 
+    /// Un nome vuoto lascia quello di prima.
+    pub fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let name: String = name.trim().chars().take(40).collect();
+        match self.data.lists.iter_mut().find(|l| l.id == id) {
+            Some(l) if !name.is_empty() && l.name != name => l.name = name,
+            _ => return Ok(()),
+        }
+        self.save()
+    }
+
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
         let Some(i) = self.data.lists.iter().position(|l| l.id == id) else { return Ok(()) };
         self.data.lists.remove(i);
@@ -159,6 +169,9 @@ mod tests {
         assert_eq!((back.lists.len(), back.lists[0].url.as_str(), back.favorites.len()), (2, "", 1));
         assert!(back.lists[0].text.contains("http://x/2"));
         assert!(read_backup(b"{}").is_err());
+        s.rename("a", " Prima ").unwrap();
+        s.rename("a", "  ").unwrap();
+        assert_eq!(Store::open(dir.clone()).unwrap().data.lists[0].name, "Prima");
         s.remove("a").unwrap();
         assert_eq!(s.channels().len(), 2);
         fs::remove_dir_all(dir).unwrap();

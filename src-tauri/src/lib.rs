@@ -100,6 +100,11 @@ async fn add_list(app: State<'_, App>, name: String, url: String) -> Res<Vec<Lis
     if !m3u::is_http(&url) {
         return Err("Il link deve iniziare con http:// o https://".into());
     }
+    // Chi incolla di nuovo un link con un nome vuole dare quel nome alla lista che ha già.
+    let known = app.store().data.lists.iter().find(|l| l.source == url).map(|l| l.id.clone());
+    if let Some(id) = known && !name.trim().is_empty() {
+        return rename_list(app, id, name);
+    }
     let name = match name.trim() {
         "" => reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default(),
         n => n.to_string(),
@@ -217,6 +222,13 @@ async fn refresh_list(app: State<'_, App>, id: String) -> Res<Vec<List>> {
     if let Some(list) = store.data.lists.iter().find(|l| l.id == id).cloned() {
         store.put(List { updated: now(), ..list }, &text)?;
     }
+    Ok(store.data.lists.clone())
+}
+
+#[tauri::command(async)]
+fn rename_list(app: State<App>, id: String, name: String) -> Res<Vec<List>> {
+    let mut store = app.store();
+    store.rename(&id, &name)?;
     Ok(store.data.lists.clone())
 }
 
@@ -364,7 +376,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot, channels, save_prefs, add_list, add_file, refresh_list, enable_list, remove_list,
+            boot, channels, save_prefs, add_list, add_file, refresh_list, rename_list, enable_list, remove_list,
             probe, video_info, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report, room_say,
             export_data, import_data, guide, record_start, record_stop,
             update::check_update, update::install_update

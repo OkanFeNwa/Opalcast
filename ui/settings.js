@@ -80,15 +80,22 @@ function listTable() {
     prefs.listSort = { by, dir: sort?.by === by ? -sort.dir : by === 'name' ? 1 : -1 };
     save(); draw();
   } }, text, icon('up'))));
-  return h('table', {}, h('colgroup', {}, h('col'), ...['72px', '118px', '104px', '122px'].map(width => h('col', { style: `width:${width}` }))),
+  return h('table', {}, h('colgroup', {}, h('col'), ...['72px', '118px', '104px', '156px'].map(width => h('col', { style: `width:${width}` }))),
     h('thead', {}, h('tr', {}, head, h('th', { scope: 'col', ariaLabel: 'Azioni' }))),
     h('tbody', {}, rows.map(l => {
       const again = h('button', { className: 'icon', ariaLabel: `Aggiorna ${l.name}`, title: 'Aggiorna', onclick: async () => {
         again.disabled = true;
         try { await act('refresh_list', { id: l.id }); toast(`${l.name}: aggiornata`); } catch (e) { toast(`${l.name}: ${e}`); again.disabled = false; }
       } }, icon('again'));
-      return h('tr', { className: l.enabled ? '' : 'off' }, h('td', { title: `${l.name}\n${l.source}` }, l.name), h('td', {}, l.count.toLocaleString('it')), h('td', {}, ago(l.updated)), h('td', {}, day(l.added)),
-        h('td', {}, h('div', { className: 'acts' }, again,
+      const name = h('input', { className: 'name', value: l.name, ariaLabel: `Nome della lista ${l.name}`, maxLength: 40, spellcheck: false,
+        onchange: () => name.value.trim() ? act('rename_list', { id: l.id, name: name.value }).catch(toast) : name.value = l.name,
+        onkeydown: e => {
+          if (e.key === 'Enter') name.blur();
+          // Esc annulla la modifica senza chiudere le impostazioni.
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); name.value = l.name; name.blur(); }
+        } });
+      return h('tr', { className: l.enabled ? '' : 'off' }, h('td', { title: `${l.name}\n${l.source}` }, name), h('td', {}, l.count.toLocaleString('it')), h('td', {}, ago(l.updated)), h('td', {}, day(l.added)),
+        h('td', {}, h('div', { className: 'acts' }, h('button', { className: 'icon', ariaLabel: `Rinomina ${l.name}`, title: 'Rinomina', onclick: () => name.select() }, icon('pen')), again,
           sure('', () => act('remove_list', { id: l.id }).catch(toast), h('button', { className: 'icon', ariaLabel: `Rimuovi ${l.name}`, title: 'Rimuovi' }, icon('x'))),
           h('input', { type: 'checkbox', className: 'sw', role: 'switch', ariaLabel: `Mostra ${l.name}`, checked: l.enabled, onchange: e => act('enable_list', { id: l.id, enabled: e.target.checked }).catch(toast) }))));
     })));
@@ -97,11 +104,12 @@ function listTable() {
 /** Più link incollati insieme diventano più liste. */
 async function addAll(found) {
   toast(`Aggiungo ${found.length} liste…`);
-  const bad = [];
+  const bad = [], before = lists.all.length;
   // Una alla volta: l'ordine decide quale fonte viene prima.
   for (const l of found) await invoke('add_list', l).catch(e => bad.push(`${l.name || l.url}: ${e}`));
   setLists((await invoke('boot')).lists);
-  toast(`${found.length - bad.length} liste aggiunte su ${found.length}`);
+  const added = lists.all.length - before, known = found.length - bad.length - added;
+  toast(`${added} liste aggiunte su ${found.length}${known ? `, ${known} c'erano già: ora hanno il nome incollato` : ''}`);
   if (bad.length) toast(bad.length > 2 ? `${bad.slice(0, 2).join(' · ')} e altre ${bad.length - 2}` : bad.join(' · '));
 }
 
@@ -128,7 +136,8 @@ const panes = {
     const name = h('input', { className: 'field', placeholder: 'Nome (facoltativo)', ariaLabel: 'Nome della lista', maxLength: 40 });
     const run = async (btn, cmd, args) => {
       btn.disabled = true;
-      try { if (await act(cmd, args)) toast('Lista aggiunta'); } catch (e) { toast(e); }
+      const before = lists.all.length;
+      try { if (await act(cmd, args)) toast(lists.all.length > before ? 'Lista aggiunta' : "Questa lista c'era già: ora ha il nome che hai scritto"); } catch (e) { toast(e); }
       btn.disabled = false;
     };
     const go = button('Aggiungi', () => run(go, 'add_list', { url: url.value, name: name.value }), 'main');
