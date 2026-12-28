@@ -15,12 +15,22 @@ fn home(site: &str) -> Option<&'static str> {
     })
 }
 
-/// I tre siti e le pagine con cui ci si accede.
+fn on(url: &Url, sites: &[&str]) -> bool {
+    url.scheme() == "https" && url.host_str().is_some_and(|host| sites.iter().any(|h| host == *h || host.strip_suffix(h).is_some_and(|rest| rest.ends_with('.'))))
+}
+
+/// Le pagine con cui ci si accede. Google ne ha una per paese: accounts.google.it, accounts.google.co.uk.
+fn login(url: &Url) -> bool {
+    let country = |end: &str| {
+        let end = end.strip_prefix("com.").or(end.strip_prefix("co.")).unwrap_or(end);
+        end.len() == 2 && end.bytes().all(|b| b.is_ascii_lowercase())
+    };
+    on(url, &["accounts.google.com", "facebook.com", "appleid.apple.com"])
+        || url.scheme() == "https" && url.host_str().and_then(|h| h.strip_prefix("accounts.google.")).is_some_and(country)
+}
+
 fn allowed(url: &Url) -> bool {
-    let Some(host) = url.host_str() else { return url.as_str() == "about:blank" };
-    url.scheme() == "https" && (host.starts_with("accounts.google.")
-        || ["youtube.com", "google.com", "twitch.tv", "tiktok.com", "facebook.com", "appleid.apple.com"].iter()
-            .any(|h| host == *h || host.strip_suffix(h).is_some_and(|rest| rest.ends_with('.'))))
+    url.as_str() == "about:blank" || login(url) || on(url, &["youtube.com", "google.com", "twitch.tv", "tiktok.com"])
 }
 
 /// Quello che la pagina ha chiesto: `play` o `queue` con il link. Chi lo riceve controlla che sia un video.
@@ -42,18 +52,24 @@ pub async fn browse(app: AppHandle, site: String) -> Result<(), String> {
         w.show().map_err(fail)?;
         return w.set_focus().map_err(fail);
     }
-    let handle = app.clone();
+    let (handle, popup) = (app.clone(), app.clone());
     let mut window = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(url))
         .title("Sfoglia · Opalcast").inner_size(1120.0, 760.0).min_inner_size(520.0, 420.0).center()
         .theme(Some(tauri::Theme::Dark))
         .initialization_script(include_str!("browse.js"))
         .on_download(|_, _| false)
-        .on_new_window(|url, _| if allowed(&url) { NewWindowResponse::Allow } else { NewWindowResponse::Deny })
+        .on_new_window(move |url, _| {
+            // Solo l'accesso ha bisogno di una finestra sua: il resto si apre in questa.
+            if login(&url) { return NewWindowResponse::Allow; }
+            if allowed(&url) && let Some(w) = popup.get_webview_window(LABEL) { let _ = w.navigate(url); }
+            NewWindowResponse::Deny
+        })
         .on_navigation(move |url| {
             let Some((what, link)) = asked(url) else { return allowed(url) };
             if let Some(page) = home(&what) {
                 if let Some(w) = handle.get_webview_window(LABEL) { let _ = w.navigate(page.parse().expect("indirizzo fisso")); }
-            } else {
+            // Una pagina nascosta non può cambiare quello che si guarda.
+            } else if handle.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
                 let _ = handle.emit_to("main", "browse", json!({ "queue": what == "queue", "url": link }));
             }
             false
@@ -89,8 +105,8 @@ mod tests {
     #[test]
     fn only_the_sites_and_their_logins() {
         let ok = |u: &str| allowed(&u.parse().unwrap());
-        for u in ["https://www.youtube.com/", "https://consent.youtube.com/m", "https://accounts.google.it/x", "https://id.twitch.tv/a", "https://www.tiktok.com/@a", "about:blank"] { assert!(ok(u), "{u}"); }
-        for u in ["http://www.youtube.com/", "https://notyoutube.com/", "https://youtube.com.evil.com/", "https://tauri.localhost/", "https://localhost/", "file:///c:/x", "http://127.0.0.1:80/", "data:text/html,x"] { assert!(!ok(u), "{u}"); }
+        for u in ["https://www.youtube.com/", "https://consent.youtube.com/m", "https://accounts.google.it/x", "https://accounts.google.co.uk/x", "https://id.twitch.tv/a", "https://www.tiktok.com/@a", "about:blank"] { assert!(ok(u), "{u}"); }
+        for u in ["http://www.youtube.com/", "https://notyoutube.com/", "https://youtube.com.evil.com/", "https://accounts.google.evil.com/", "https://accounts.google.com.evil.com/", "https://tauri.localhost/", "https://localhost/", "file:///c:/x", "http://127.0.0.1:80/", "data:text/html,x"] { assert!(!ok(u), "{u}"); }
         assert_eq!(asked(&"https://opalcast.invalid/queue?u=https%3A%2F%2Fa.b%2F%3Fv%3D1".parse().unwrap()), Some(("queue".into(), "https://a.b/?v=1".into())));
         assert_eq!(asked(&"https://www.youtube.com/play?u=x".parse().unwrap()), None);
     }
