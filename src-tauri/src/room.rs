@@ -2,13 +2,17 @@
 //! Chi crea la stanza ordina i comandi; tutti applicano solo lo stato che lui diffonde.
 use crate::{m3u::{Channel, is_http}, proxy::is_public_url};
 use futures_util::future::{join_all, select_all};
-use iroh::{Endpoint, EndpointId, endpoint::{Connection, RecvStream, SendStream, presets}};
+use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, RecvStream, SendStream, presets}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::{Instant, sleep, timeout}};
 
 const ALPN: &[u8] = b"opalcast/room/1";
+/// Inviti lunghi delle copie fino alla 0.1.10: si possono ancora usare per entrare da loro.
 const PREFIX: &str = "opal-";
+/// Senza I, L, O e U, che si confondono con altri segni.
+const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const CODE: usize = 8;
 const MAX_MSG: usize = 64 << 10;
 /// Un canale deve lasciare posto al resto: un messaggio troppo lungo farebbe cadere tutti.
 const MAX_CHANNEL: usize = MAX_MSG / 4;
@@ -120,18 +124,19 @@ impl Drop for Room {
 }
 
 pub async fn create(name: String, channel: Option<Channel>, playing: bool, emit: Emit) -> Result<(Room, String), String> {
-    let ep = Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]).bind().await.map_err(offline)?;
+    let code: String = rand::random::<[u8; CODE]>().iter().map(|b| LETTERS[*b as usize % 32] as char).collect();
+    let (key, secret) = blocking({ let code = code.clone(); move || keys(&code) }).await?;
+    let ep = Endpoint::builder(presets::N0).secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await.map_err(offline)?;
     timeout(Duration::from_secs(15), ep.online()).await.map_err(offline)?;
-    let secret = rand::random::<[u8; 16]>();
-    let invite = format!("{PREFIX}{}", data_encoding::BASE32_NOPAD.encode(&[ep.id().as_bytes().as_slice(), &secret].concat()).to_lowercase());
+    let invite = format!("{}-{}", &code[..CODE / 2], &code[CODE / 2..]);
     let (tx, rx) = mpsc::unbounded_channel();
     let state = Shared { seq: 1, channel: channel.map(own_channel).filter(fits), playing, by_host: true, by: 0 };
-    tokio::spawn(host(ep, data_encoding::HEXLOWER.encode(&secret), clean_name(&name), state, rx, emit));
+    tokio::spawn(host(ep, secret, clean_name(&name), state, rx, emit));
     Ok((Room { tx }, invite))
 }
 
 pub async fn join(invite: &str, name: String, emit: Emit) -> Result<Room, String> {
-    let (id, secret) = parse_invite(invite)?;
+    let (id, secret) = blocking({ let invite = invite.to_string(); move || parse_invite(&invite) }).await??;
     let ep = Endpoint::bind(presets::N0).await.map_err(offline)?;
     let hello = Hello { id, secret, name: clean_name(&name) };
     let link = match hello.connect(&ep).await {
@@ -146,8 +151,38 @@ pub async fn join(invite: &str, name: String, emit: Emit) -> Result<Room, String
     Ok(Room { tx })
 }
 
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| e.to_string())
+}
+
+/// Dal codice si ricavano la chiave di chi ospita, quindi il suo indirizzo, e il segreto per entrare.
+/// L'indirizzo è pubblico: il calcolo è lento apposta, per non poter provare tutti i codici.
+/// Cambiare un parametro impedisce alle versioni diverse di trovarsi.
+fn keys(code: &str) -> (SecretKey, String) {
+    let params = argon2::Params::new(64 << 10, 3, 1, Some(48)).expect("parametri fissi");
+    let mut out = [0; 48];
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password_into(code.as_bytes(), b"opalcast/stanza/1", &mut out).expect("lunghezze fisse");
+    let (key, secret) = out.split_first_chunk::<32>().expect("48 byte");
+    (SecretKey::from(*key), data_encoding::HEXLOWER.encode(secret))
+}
+
+/// Codice scritto a mano: contano solo lettere e cifre, e quelle che si confondono valgono uguale.
+fn short_code(invite: &str) -> Option<String> {
+    let code: String = invite.chars().filter(|c| !c.is_whitespace() && !matches!(c, '-' | '–' | '—')).map(|c| match c.to_ascii_uppercase() {
+        'O' => '0',
+        'I' | 'L' => '1',
+        c => c,
+    }).collect();
+    (code.len() == CODE && code.bytes().all(|b| LETTERS.contains(&b))).then_some(code)
+}
+
 fn parse_invite(invite: &str) -> Result<(EndpointId, String), String> {
-    let bad = "Invito non valido: copialo per intero";
+    if let Some(code) = short_code(invite) {
+        let (key, secret) = keys(&code);
+        return Ok((key.public(), secret));
+    }
+    let bad = "Codice non valido: sono 8 lettere e numeri, come K7MQ-2XRF";
     let code: String = invite.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
     let bytes = data_encoding::BASE32_NOPAD.decode(code.strip_prefix(PREFIX).ok_or(bad)?.to_uppercase().as_bytes()).map_err(|_| bad)?;
     let (id, secret) = bytes.split_first_chunk::<32>().filter(|(_, s)| s.len() == 16).ok_or(bad)?;
@@ -177,7 +212,7 @@ fn clean_people(people: Vec<Person>) -> Vec<Person> {
 /// Un canale ricevuto dall'altra persona non è fidato. Il logo si scarta: lo caricherebbe
 /// direttamente l'interfaccia, senza i controlli del proxy.
 fn clean_channel(c: Channel) -> Option<Channel> {
-    accept_channel(&c).then(|| Channel { logo: String::new(), tvg: String::new(), ..c })
+    accept_channel(&c).then(|| Channel { logo: String::new(), tvg: String::new(), country: String::new(), language: String::new(), ..c })
 }
 
 /// Un logo scritto per intero nella lista può essere enorme, e gli ospiti lo scartano comunque.
@@ -526,11 +561,23 @@ mod tests {
     fn refuses_bad_invites_and_private_channels() {
         assert!(parse_invite("opal-abc").is_err());
         assert!(parse_invite("").is_err());
+        assert!(parse_invite("K7MQ-2XR").is_err() && parse_invite("K7MQ-2XRU").is_err());
+        let long = format!("{PREFIX}{}", data_encoding::BASE32_NOPAD.encode(&[keys("K7MQ2XRF").0.public().as_bytes().as_slice(), &[7; 16]].concat()).to_lowercase());
+        assert_eq!(parse_invite(&long).unwrap(), (keys("K7MQ2XRF").0.public(), "07".repeat(16)));
         assert!(accept_channel(&ch("https://example.com/a.m3u8")));
         assert!(!accept_channel(&ch("http://192.168.1.1/riavvia")));
         assert!(!accept_channel(&ch("file:///c:/x")));
         let logo = Channel { logo: "http://192.168.1.1/x.png".into(), ..ch("https://example.com/a") };
         assert_eq!(clean_channel(logo).unwrap().logo, "");
+    }
+
+    #[test]
+    fn short_codes_always_lead_to_the_same_room() {
+        let (id, secret) = parse_invite("K7MQ-10RF").unwrap();
+        // Se questi valori cambiano, le copie già installate non trovano più le stanze di quelle nuove.
+        assert_eq!((id.to_string().as_str(), secret.as_str()), ("a69483ca68fd718d605d625ca66db1179e7aee1910287097bc27307747d3601b", "200df46b617b0adba1293413e4ef839b"));
+        for typed in [" k7mq iorf ", "K7MQLORF", "k7mq–1orf"] { assert_eq!(parse_invite(typed).unwrap().0, id, "{typed}"); }
+        assert_ne!(parse_invite("K7MQ-10RG").unwrap().0, id);
     }
 
     /// Le copie 0.1.7 mandano e capiscono solo i campi di allora.

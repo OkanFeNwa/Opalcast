@@ -13,7 +13,7 @@ Lettore IPTV per Windows, scritto in Rust con Tauri. Più liste in un solo menù
 Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire diverso).
 
 ## Cosa fa
-- **Liste:** aggiungi quante liste M3U vuoi, da link o da file. I canali finiscono in un solo menù per categorie. Se un canale è in più liste compare una volta sola e puoi scegliere la fonte.
+- **Liste:** aggiungi quante liste M3U vuoi, da link o da file. I canali finiscono in un solo menù, diviso per categorie, paesi o lingue, con i più popolari in cima. Se un canale è in più liste compare una volta sola e puoi scegliere la fonte.
 - **Menù:** ricerca, preferiti e recenti. Con il tasto destro su un canale hai preferiti, fonti e VLC. Si può nascondere.
 - **Video:** a schermo intero, oppure a tutta finestra.
 - **Link:** incolla un video di YouTube o TikTok, oppure un canale o un video di Twitch, e guardalo anche in stanza.
@@ -22,7 +22,7 @@ Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire dive
 - **Mini player:** una finestra piccola sempre in primo piano, da mettere dove vuoi.
 - **Fonti di riserva:** se un canale non parte Opalcast prova le altre fonti; quelli che non si raggiungono finiscono in una categoria a parte.
 - **Diretta:** vedi di quanti secondi sei indietro e torni in diretta con un clic.
-- **Guarda insieme:** crea una stanza, manda l'invito e guardate lo stesso canale, fino a 12 persone. Pausa, ripresa e cambio canale valgono per tutti. Ci sono chat e reazioni.
+- **Guarda insieme:** crea una stanza, manda il codice di 8 caratteri e guardate lo stesso canale, fino a 12 persone. Pausa, ripresa e cambio canale valgono per tutti. Ci sono la chat e le reazioni, con tutte le emoji.
 - **Impostazioni:** qualità, memoria di riserva, sottotitoli, colore, intensità del vetro, animazioni e altro.
 - **Esporta e importa:** porta liste e preferiti su un altro PC con un solo file.
 - **Aggiornamenti:** Opalcast li cerca da solo, avvisa e li installa quando lo chiudi. Si possono disattivare.
@@ -45,9 +45,9 @@ Servono Rust, i Build Tools di Visual Studio e Node.js.
 
 Il risultato è `dist\Opalcast-Setup.exe`.
 
-I test si avviano da `src-tauri` con `cargo test`. `cargo test -- --ignored` prova anche la stanza via internet. `node test/names.mjs` prova il riconoscimento dei canali doppi, `node test/links.mjs` quello dei link.
+I test si avviano da `src-tauri` con `cargo test`. `cargo test -- --ignored` prova anche la stanza via internet. `node test/names.mjs` prova il riconoscimento dei canali doppi, `node test/links.mjs` quello dei link, `node test/places.mjs` quello di paesi e lingue.
 
 Per la struttura del codice vedi [docs/progetto.md](docs/progetto.md).
 
 ## Licenza
-[MIT](LICENSE). hls.js e mpegts.js, in `ui/vendor`, sono sotto licenza Apache 2.0.
+[MIT](LICENSE). hls.js e mpegts.js, in `ui/vendor`, sono sotto licenza Apache 2.0. I nomi delle emoji vengono da Unicode ([licenza](ui/emoji-licenza.txt)).

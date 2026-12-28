@@ -8,6 +8,9 @@ pub struct Channel {
     pub logo: String,
     /// Codice del canale nella guida TV.
     pub tvg: String,
+    /// Paese e lingua come li scrive la lista: possono essere più di uno.
+    pub country: String,
+    pub language: String,
     pub groups: Vec<String>,
     pub ua: String,
     pub referer: String,
@@ -89,6 +92,8 @@ fn extinf(info: &str) -> Channel {
         match key {
             "tvg-logo" if is_http(value) => ch.logo = value.to_string(),
             "tvg-id" => ch.tvg = value.trim().to_string(),
+            "tvg-country" => ch.country = value.trim().to_string(),
+            "tvg-language" => ch.language = value.trim().to_string(),
             "group-title" => ch.groups = groups(value),
             "tvg-name" if ch.name.is_empty() => ch.name = value.to_string(),
             _ => set_header(&mut ch, key, value),

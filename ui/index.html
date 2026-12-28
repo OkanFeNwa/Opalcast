@@ -31,6 +31,8 @@
   <symbol id="i-max" viewBox="0 0 24 24"><rect x="6.500" y="6.500" width="11" height="11" rx="1.500"/></symbol>
   <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.500" fill="currentColor"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.700 2.400 2.500 4 2.500s3-.8 4-2.500M9 9.500v.5M15 9.500v.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h13M12 6l6 6-6 6"/></symbol>
   <symbol id="i-vlc" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5"/></symbol>
 </svg>
@@ -40,6 +42,9 @@
   <label class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Cerca un canale" aria-label="Cerca un canale" autocomplete="off" spellcheck="false"></label>
   <div class="chips" id="tabs" role="group" aria-label="Mostra">
     <button class="chip" data-tab="all">Tutti</button><button class="chip" data-tab="favorites">Preferiti</button><button class="chip" data-tab="recents">Recenti</button>
+  </div>
+  <div class="chips by" id="by" role="group" aria-label="Dividi i canali per">
+    <button data-by="category">Categorie</button><button data-by="country">Paesi</button><button data-by="language">Lingue</button>
   </div>
   <nav id="menu" aria-label="Canali"></nav>
   <div class="foot"><span id="summary"></span><button class="icon" id="open-settings" aria-label="Impostazioni" title="Impostazioni (Ctrl+,)"><svg><use href="#i-gear"/></svg></button></div>

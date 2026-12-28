@@ -3,6 +3,7 @@ import { hour, loadGuide, onAir, programs } from './guide.js';
 import { isShort, videoLink } from './links.js';
 import { sameKey } from './names.js';
 import { apply, goLive, live, close, open, player } from './player.js';
+import { countryName, fame, languageName, listPlace, placesOf } from './places.js';
 import { rec, record } from './record.js';
 import { room, share, toggle } from './room.js';
 import { checkUpdate, applySettings, lists, openSettings, setLists } from './settings.js';
@@ -14,8 +15,6 @@ const NAMES = { Animation: 'Animazione', Auto: 'Motori', Classic: 'Classici', Co
 /** Un canale per nome: gli altri con lo stesso nome sono le sue fonti. */
 let channels = [], sources = new Map(), byUrl = new Map(), groups = new Map(), tab = 'all';
 const opened = new Set();
-/** Canali visibili nell'ordine del menù, per Pag↑ e Pag↓. */
-let order = [];
 room.find = url => byUrl.get(url);
 
 const LINK = 'Video da link';
@@ -57,10 +56,12 @@ $('guide').onbeforetoggle = e => e.newState === 'open' && $('guide').replaceChil
 // ---- Menù ----
 /** Vero mentre il menù si ridisegna da solo: le righe non rifanno l'entrata. */
 let calm = false;
-function row(ch, i) {
+/** I popolari, se il canale è stato scelto lì: Pag↑ e Pag↓ restano tra loro. */
+let lane = null;
+function row(ch, i, from) {
   const { name, tag } = label(ch);
   const on = isCurrent(ch);
-  const el = h('button', { className: 'ch' + (calm ? ' calm' : '') + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : '') + (isDead(ch) ? ' dead' : ''), onclick: () => choose(ch) }, logo(ch), h('span', {}, name, h('small')), tag && h('em', {}, tag), on && eq(),
+  const el = h('button', { className: 'ch' + (calm ? ' calm' : '') + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : '') + (isDead(ch) ? ' dead' : ''), onclick: () => { lane = from; choose(ch); } }, logo(ch), h('span', {}, name, h('small')), tag && h('em', {}, tag), on && eq(),
     // Da tastiera la stessa azione è nel menù contestuale.
     h('i', { className: 'star', ariaHidden: 'true', title: 'Preferito', onclick: e => { e.stopPropagation(); favorite(ch); } }, icon('star')));
   el.channel = ch;
@@ -72,12 +73,12 @@ function row(ch, i) {
 const eq = () => h('div', { className: 'eq' }, h('i'), h('i'), h('i'));
 
 /** Aggiunge le righe a blocchi, man mano che si scorre: una categoria può avere migliaia di canali. */
-function fill(box, items) {
+function fill(box, items, top = false) {
   let done = 0;
   const end = h('div', { style: 'height:1px' });
   box.append(end);
   const more = () => {
-    end.before(...items.slice(done, done += 100).map((c, i) => row(c, i)));
+    end.before(...items.slice(done, done += 100).map((c, i) => row(c, i, top ? items : null)));
     if (done >= items.length) { seen.disconnect(); end.remove(); }
   };
   const seen = new IntersectionObserver(e => e[0].isIntersecting && more(), { root: menu, rootMargin: '600px' });
@@ -88,44 +89,71 @@ function fill(box, items) {
 function draw() {
   for (const b of $('tabs').children) { b.classList.toggle('on', b.dataset.tab === tab); b.ariaPressed = b.dataset.tab === tab; }
   const q = $('q').value.trim().toLowerCase();
-  const base = tab === 'all' ? channels : prefs[tab];
+  $('by').hidden = !!q || tab !== 'all' || !channels.length;
+  for (const b of $('by').children) { b.classList.toggle('on', b.dataset.by === prefs.by); b.ariaPressed = b.dataset.by === prefs.by; }
   menu.replaceChildren();
   if (q || tab !== 'all') {
-    order = base.filter(c => c.name.toLowerCase().includes(q));
-    if (order.length) fill(menu, order);
+    const found = shown();
+    if (found.length) fill(menu, found);
     else menu.append(h('p', { className: 'note' }, q ? 'Nessun canale trovato.' : tab === 'favorites' ? 'Premi la stella durante la visione per aggiungere un preferito.' : 'Qui trovi gli ultimi canali visti.'));
     return;
   }
-  order = [...groups.values()].flat();
-  for (const [name, items] of groups) {
-    const box = h('div');
-    const open = () => {
-      if (name === DEAD) box.append(h('button', { className: 'chip back', onclick: () => { prefs.dead = {}; save(); regroup(); } }, 'Rimetti tutti nelle categorie'));
-      fill(box, items);
-    };
-    const head = h('button', { className: 'group', ariaExpanded: opened.has(name), onclick: () => {
-      const show = !opened.has(name);
-      show ? opened.add(name) : opened.delete(name);
-      head.ariaExpanded = show;
-      box.replaceChildren();
-      if (show) open();
-    } }, icon('up'), name, h('small', {}, items.length.toLocaleString('it')));
-    menu.append(head, box);
-    if (opened.has(name)) open();
-  }
+  for (const [name, items] of groups) section(menu, name, items, prefs.by !== 'category');
+}
+
+/** Una voce che si apre. Un paese o una lingua con molti canali si divide a sua volta in categorie. */
+function section(parent, name, items, deep, path = prefs.by) {
+  const key = `${path}/${name}`, inner = deep && name !== DEAD && name !== TOP && items.length > MANY ? split(items, 'category') : null;
+  const box = h('div', { className: inner?.size > 1 ? 'inner' : '' });
+  const open = () => {
+    if (name === DEAD) box.append(h('button', { className: 'chip back', onclick: () => { prefs.dead = {}; save(); regroup(); } }, 'Rimetti tutti nelle categorie'));
+    if (inner?.size > 1) for (const [sub, some] of inner) section(box, sub, some, false, key);
+    else fill(box, items, name === TOP);
+  };
+  const head = h('button', { className: 'group', ariaExpanded: opened.has(key), onclick: () => {
+    const show = !opened.has(key);
+    show ? opened.add(key) : opened.delete(key);
+    head.ariaExpanded = show;
+    box.replaceChildren();
+    if (show) open();
+  } }, icon('up'), name, h('small', {}, items.length.toLocaleString('it')));
+  parent.append(head, box);
+  if (opened.has(key)) open();
+}
+
+/** Canali cercati, preferiti o recenti. */
+function shown() {
+  const q = $('q').value.trim().toLowerCase();
+  return (tab === 'all' ? channels : prefs[tab]).filter(c => c.name.toLowerCase().includes(q));
+}
+/** Canali visibili nell'ordine del menù, per Pag↑ e Pag↓. */
+function flat() {
+  if ($('q').value.trim() || tab !== 'all') return shown();
+  return [...groups].filter(([name]) => name !== TOP).flatMap(([name, items]) => prefs.by === 'category' || name === DEAD || items.length <= MANY ? items : [...split(items, 'category')].filter(([sub]) => sub !== TOP).flatMap(([, some]) => some));
+}
+
+const TOP = 'Più popolari', MANY = 60;
+const KEYS = {
+  category: c => c.groups.map(g => NAMES[g] ?? g),
+  country: c => c.countries.map(countryName),
+  language: c => c.languages.map(languageName),
+};
+/** Divide i canali per categoria, paese o lingua. In cima i più conosciuti, che restano anche al loro posto. */
+function split(items, by) {
+  const all = new Map(), add = (name, c) => all.get(name)?.push(c) ?? all.set(name, [c]);
+  for (const c of items) { const names = new Set(KEYS[by](c)); for (const name of names.size ? names : ['Altri']) add(name, c); }
+  const sorted = [...all].sort(([a], [b]) => (a === 'Altri') - (b === 'Altri') || a.localeCompare(b, 'it'));
+  const top = items.filter(c => c.fame >= 0).sort((a, b) => a.fame - b.fame);
+  return new Map(top.length && sorted.length > 1 ? [[TOP, top], ...sorted] : sorted);
 }
 
 let stale = false;
 /** Distribuisce i canali nelle categorie. */
 function regroup() {
   stale = false;
-  const all = {}, dead = [];
-  for (const c of channels) {
-    if (isDead(c)) dead.push(c);
-    else for (const g of c.groups.length ? c.groups : ['Undefined']) (all[NAMES[g] ?? g] ??= []).push(c);
-  }
-  groups = new Map(Object.keys(all).sort((a, b) => (a === 'Altri') - (b === 'Altri') || a.localeCompare(b, 'it')).map(g => [g, all[g]]));
-  if (groups.size === 1) opened.add([...groups.keys()][0]);
+  const dead = channels.filter(isDead);
+  groups = split(channels.filter(c => !isDead(c)), prefs.by);
+  if (groups.size === 1) opened.add(`${prefs.by}/${[...groups.keys()][0]}`);
   if (dead.length) groups.set(DEAD, dead);
   const top = menu.scrollTop;
   calm = true;
@@ -138,11 +166,12 @@ async function reload() {
   const listed = await invoke('channels');
   byUrl = new Map(listed.map(c => [c.url, c]));
   sources = Map.groupBy(listed, keyOf);
-  channels = [...sources.values()].map(all => ({ ...pick(all[0]), groups: [...new Set(all.flatMap(c => c.groups))] }));
+  const places = new Map(lists.all.map(l => [l.id, listPlace(l)]));
+  const where = all => { const found = all.map(c => placesOf(c, places)); return { countries: [...new Set(found.flatMap(f => f.countries))], languages: [...new Set(found.flatMap(f => f.languages))] }; };
+  channels = [...sources.values()].map(all => ({ ...pick(all[0]), groups: [...new Set(all.flatMap(c => c.groups))], ...where(all), fame: fame(all[0]) }));
   // I link cambiano a ogni aggiornamento: si dimentica chi non c'è più.
   for (const url in prefs.dead) if (!byUrl.has(url)) delete prefs.dead[url];
   regroup();
-  if (groups.size === 1) opened.add([...groups.keys()][0]);
   const on = lists.all.filter(l => l.enabled).length;
   $('summary').replaceChildren(`${channels.length.toLocaleString('it')} canali`, h('br'), h('small', {}, on === 1 ? '1 lista attiva' : `${on} liste attive`));
   // Il messaggio iniziale cambia solo tra nessun canale e qualcuno.
@@ -153,6 +182,7 @@ async function reload() {
 }
 lists.onchange = () => reload().catch(toast);
 $('tabs').onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; draw(); } };
+$('by').onclick = e => { const by = e.target.dataset.by; if (!by || by === prefs.by) return; prefs.by = by; save(); regroup(); menu.scrollTop = 0; };
 let typing;
 $('q').oninput = () => { clearTimeout(typing); typing = setTimeout(draw, 120); };
 
@@ -303,6 +333,7 @@ function playPause() {
   if (!share({ playing: !player.playing })) apply(!player.playing);
 }
 function step(by) {
+  const order = lane?.some(isCurrent) ? lane : flat();
   if (!order.length) return;
   let i = order.findIndex(isCurrent);
   if (i < 0 && by < 0) i = 0;

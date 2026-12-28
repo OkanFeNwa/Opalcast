@@ -1,0 +1,26 @@
+// node test/places.mjs
+import assert from 'node:assert/strict';
+import { countryName, fame, languageName, listPlace, placesOf } from '../ui/places.js';
+const git = 'https://raw.githubusercontent.com/', list = (name, source) => listPlace({ name, source });
+assert.equal(list('raw.githubusercontent.com', `${git}BuddyChewChew/app-m3u-generator/main/playlists/plutotv_it.m3u`).country, 'IT');
+assert.equal(list('Samsung', `${git}x/playlists/samsungtvplus_gb.m3u`).country, 'GB');
+assert.equal(list('x', `${git}Free-TV/IPTV/master/playlists/playlist_usa.m3u8`).country, 'US');
+assert.equal(list('x', `${git}Free-TV/IPTV/master/playlists/playlist_japan.m3u8`).country, 'JP');
+assert.equal(list('Roku USA', `${git}x/playlists/roku_all.m3u`).country, 'US');
+assert.equal(list('Radio italiane', `${git}Tundrak/IPTV-Italia/main/ipradioita.m3u`).country, 'IT');
+assert.equal(list('x', 'https://iptv-org.github.io/iptv/countries/uk.m3u').country, 'GB');
+assert.deepEqual(list('Italiano', 'https://iptv-org.github.io/iptv/languages/jpn.m3u'), { country: '', language: 'ja' });
+assert.deepEqual(list('Le mie', 'http://mio.tv/get.php?username=it&type=x.m3u'), { country: '', language: '' });
+assert.equal(list('Film', 'C:\\Users\\italia\\x.m3u').country, '');
+const places = new Map([['us', { country: 'US', language: '' }], ['jpn', { country: '', language: 'ja' }]]);
+const place = ch => { const p = placesOf(ch, places); return `${p.countries} ${p.languages}`; };
+assert.equal(place({ tvg: 'Rai1.it' }), 'IT it');
+assert.equal(place({ tvg: 'AnimaxAsia.sg@India', lists: ['jpn'] }), 'SG ja');
+assert.equal(place({ tvg: '62ba60f059624e000781c436', lists: ['us'] }), 'US en');
+assert.equal(place({ tvg: 'BBCOne.uk@HD' }), 'GB en');
+assert.equal(place({ country: 'IT;US', language: 'Italian;English' }), 'IT,US it,en');
+assert.equal(place({ tvg: 'canale.tv' }), ' ');
+assert.equal(place({}), ' ');
+assert.deepEqual([countryName('GB'), languageName('ja')], ['Regno Unito', 'Giapponese']);
+assert.ok(fame({ name: 'Rai 1 HD' }) === 0 && fame({ name: 'CNN (1080p) [Geo-blocked]' }) > 0 && fame({ name: 'CNN Brasil' }) < 0);
+console.log('ok');

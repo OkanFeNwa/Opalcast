@@ -1,7 +1,7 @@
 use crate::m3u::{self, Channel};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashSet, fs, io, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs, io, path::{Path, PathBuf}};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct List {
@@ -51,6 +51,8 @@ pub struct Listed {
     #[serde(flatten)]
     pub channel: Channel,
     pub list: String,
+    /// Codici di tutte le liste che hanno questo indirizzo.
+    pub lists: Vec<String>,
 }
 
 pub struct Store {
@@ -127,12 +129,20 @@ impl Store {
 
     /// Canali delle liste attive, senza indirizzi doppi.
     pub fn channels(&self) -> Vec<Listed> {
-        let mut seen = HashSet::new();
-        self.data.lists.iter().filter(|l| l.enabled)
-            .filter_map(|l| Some((l, m3u::parse(&fs::read_to_string(self.list_file(&l.id)).ok()?).ok()?)))
-            .flat_map(|(l, channels)| channels.into_iter().map(|channel| Listed { channel, list: l.name.clone() }))
-            .filter(|c| seen.insert(c.channel.url.clone()))
-            .collect()
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut out: Vec<Listed> = Vec::new();
+        for l in self.data.lists.iter().filter(|l| l.enabled) {
+            let channels = fs::read_to_string(self.list_file(&l.id)).ok().and_then(|t| m3u::parse(&t).ok()).unwrap_or_default();
+            for channel in channels {
+                if let Some(&i) = seen.get(&channel.url) {
+                    if out[i].lists.last() != Some(&l.id) { out[i].lists.push(l.id.clone()); }
+                } else {
+                    seen.insert(channel.url.clone(), out.len());
+                    out.push(Listed { channel, list: l.name.clone(), lists: vec![l.id.clone()] });
+                }
+            }
+        }
+        out
     }
 }
 
@@ -163,6 +173,7 @@ mod tests {
         assert!(s.put(list("a"), "<html>").is_err());
         let mut s = Store::open(dir.clone()).unwrap();
         assert_eq!(s.channels().iter().map(|c| (c.channel.name.as_str(), c.list.as_str())).collect::<Vec<_>>(), [("A", "a"), ("B", "a"), ("C", "b")]);
+        assert_eq!(s.channels()[0].lists, ["a", "b"]);
         let saved = serde_json::to_vec(&s.backup(vec![Channel { url: "http://x/1".into(), ..Default::default() }, Channel { url: "file:///c:/x".into(), ..Default::default() }])).unwrap();
         let back = read_backup(&saved).unwrap();
         // La lista viene da un file: viaggia il contenuto, non il percorso.
