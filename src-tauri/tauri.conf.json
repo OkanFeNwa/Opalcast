@@ -18,12 +18,13 @@
         "transparent": true,
         "shadow": true,
         "theme": "Dark",
+        "useHttpsScheme": true,
         "windowEffects": { "effects": ["acrylic"] },
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; media-src blob: http://127.0.0.1:*; connect-src ipc: http://ipc.localhost http://127.0.0.1:*; worker-src blob:"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; media-src blob: http://127.0.0.1:*; connect-src ipc: https://ipc.localhost http://127.0.0.1:*; worker-src blob:; frame-src http://localhost:* http://opalcast.localhost:*"
     }
   },
   "plugins": {

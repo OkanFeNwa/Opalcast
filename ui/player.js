@@ -1,11 +1,12 @@
 import { $, boot, invoke, prefs } from './core.js';
+import { videoLink } from './links.js';
 
 const video = $('video');
 const BUFFER = { basso: [2, 12], normal: [3, 30], alto: [6, 60] };
 let engine = null, kind = '', session = 0, watchdog, pausedAt = 0, started = false;
 
 /** wait: millisecondi prima di dichiarare muto un canale. */
-export const player = { channel: null, playing: false, wait: 30000, onstate() {} };
+export const player = { channel: null, playing: false, wait: 30000, onstate() {}, /** Pausa o ripresa fatta dentro il lettore di un sito. */ onuser() {} };
 
 const source = ch => ({ u: ch.url, a: ch.ua ?? '', r: ch.referer ?? '' });
 const isLive = () => kind === 'hls' && !!engine?.levels?.[engine.currentLevel]?.details?.live;
@@ -20,6 +21,9 @@ function stop() {
   clearTimeout(watchdog);
   engine?.destroy();
   engine = null;
+  frame?.remove();
+  frame = clock = null;
+  document.body.classList.remove('embed');
   video.playbackRate = 1;
   video.removeAttribute('src');
   video.load();
@@ -41,6 +45,8 @@ export async function open(channel, playing = true) {
   Object.assign(player, { channel, playing });
   set('loading');
   watchdog = setTimeout(() => fail('Il canale non risponde.'), player.wait);
+  const link = videoLink(channel.url);
+  if (link) return openEmbed(link);
   const src = source(channel);
   const url = `${channel.peer ? boot.peerProxy : boot.proxy}?${new URLSearchParams(src)}`;
   try {
@@ -55,6 +61,50 @@ export async function open(channel, playing = true) {
   else video.src = url;
   if (player.playing) video.play().catch(() => {});
 }
+
+// ---- YouTube, Twitch e TikTok ----
+let frame = null, clock = null, ordered = 0, told = '', clicked = 0;
+let embedOrigin = '';
+const order = (cmd, value) => { ordered = Date.now(); frame?.contentWindow.postMessage({ cmd, value }, embedOrigin); };
+
+function openEmbed({ site, id, video: recorded, start }) {
+  kind = 'embed';
+  // TikTok limita le richieste per nome del sito, e "localhost" è condiviso con tutti.
+  const page = site === 'tiktok' ? boot.embed.replace('localhost', 'opalcast.localhost') : boot.embed;
+  embedOrigin = new URL(page).origin;
+  const options = { site, id, video: recorded, start, playing: player.playing, volume: video.volume, muted: video.muted, app: location.origin };
+  frame = Object.assign(document.createElement('iframe'), { allow: 'autoplay; encrypted-media', title: 'Video', src: `${page}#${encodeURIComponent(JSON.stringify(options))}` });
+  $('embed').replaceChildren(frame);
+  document.body.classList.add('embed');
+}
+/** Se il lettore resta diverso da quanto chiesto, riprova una volta a farlo ripartire e poi mostra lo stato vero. */
+function settle(from, again) {
+  setTimeout(() => {
+    if (frame !== from || told === 'ended' || (told === 'playing') === player.playing) return;
+    if (again && player.playing) { order('play'); return settle(from, false); }
+    player.playing = told === 'playing';
+    set('on', '');
+  }, 2000);
+}
+
+addEventListener('message', e => {
+  if (!frame || e.source !== frame.contentWindow || e.origin !== embedOrigin) return;
+  const { type, value } = e.data;
+  if (type === 'error') return fail(value, false);
+  if (type === 'time') { clock = { ...value, seen: Date.now() }; return; }
+  if (type === 'ready') { clearTimeout(watchdog); started = true; order(player.playing ? 'play' : 'pause'); return set('on', ''); }
+  if (type !== 'state' || !value) return;
+  told = value;
+  if (value === 'ended') { player.playing = false; return set('on', ''); }
+  if ((value === 'playing') === player.playing) return;
+  // Si condivide solo ciò che ha fatto l'utente con un clic: il sito può fermarsi anche da solo.
+  if (Date.now() - clicked < 2500 && Date.now() - ordered > 1200) return player.onuser(value === 'playing');
+  // Subito dopo un nostro comando arrivano ancora gli stati di prima: se resta diverso, il lettore non ha obbedito.
+  settle(frame, Date.now() - clicked > 5000);
+});
+video.addEventListener('volumechange', () => frame?.contentWindow.postMessage({ cmd: 'volume', value: [video.volume, video.muted] }, embedOrigin));
+// Un clic nel lettore gli darebbe la tastiera: la riprende l'app, così le scorciatoie funzionano sempre.
+addEventListener('blur', () => setTimeout(() => { if (frame && document.activeElement === frame) { clicked = Date.now(); frame.blur(); } }));
 
 function openHls(url) {
   const [sync, length] = BUFFER[prefs.settings.buffer] ?? BUFFER.normal;
@@ -94,10 +144,19 @@ function openStream(url) {
   p.load();
 }
 
+export function close() {
+  stop();
+  Object.assign(player, { channel: null, playing: false });
+  document.body.removeAttribute('data-playing');
+}
+
 /** Applica play o pausa. Le azioni dell'utente passano da app.js, che le condivide con la stanza. */
 export function apply(playing) {
   player.playing = playing;
-  if (!playing) {
+  if (kind === 'embed') {
+    if (!frame) return open(player.channel, playing);
+    order(playing ? 'play' : 'pause');
+  } else if (!playing) {
     pausedAt = Date.now();
     video.pause();
   } else {
@@ -117,6 +176,7 @@ video.addEventListener('error', () => { if (!engine && video.getAttribute('src')
 
 /** Punto di riproduzione da confrontare con quello dell'altra persona. */
 export function position() {
+  if (kind === 'embed') return clock && !clock.live && clock.duration ? { kind: 'vod', at: clock.time + (player.playing ? (Date.now() - clock.seen) / 1000 : 0) } : null;
   if (video.readyState < 2) return null;
   if (kind === 'file') return Number.isFinite(video.duration) ? { kind: 'vod', at: video.currentTime } : null;
   if (kind !== 'hls' || !engine) return null;
@@ -136,7 +196,7 @@ function liveEdge() {
 
 /** Ritardo dalla diretta in secondi; null se il canale non è in diretta. La riserva normale non conta come ritardo da recuperare. */
 export function live() {
-  const edge = liveEdge();
+  const edge = kind === 'embed' ? null : liveEdge();
   if (edge === null || video.readyState < 2) return null;
   const lag = Math.max(0, edge - video.currentTime);
   return { lag, behind: !player.playing || lag > (kind === 'hls' ? engine.targetLatency ?? 0 : 2) + 5 };
@@ -153,7 +213,14 @@ let lastJump = 0;
 /** Si avvicina alla posizione dell'altro: piccole differenze con la velocità, grandi con un salto. */
 export function follow(theirs) {
   const mine = position();
-  if (!mine || mine.kind !== theirs.kind || !video.seekable.length) return;
+  if (!mine || mine.kind !== theirs.kind) return;
+  if (kind === 'embed') {
+    // Questi lettori non cambiano velocità di poco: sotto il secondo si lascia stare.
+    if (Math.abs(mine.at - theirs.at) < 1 || Date.now() - lastJump < 5000) return;
+    lastJump = Date.now();
+    return order('seek', Math.max(0, theirs.at + 0.3));
+  }
+  if (!video.seekable.length) return;
   const ahead = mine.kind === 'lag' ? theirs.at - mine.at : mine.at - theirs.at;
   const gap = Math.abs(ahead);
   if (!Number.isFinite(gap)) return;

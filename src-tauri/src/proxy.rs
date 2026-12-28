@@ -16,6 +16,8 @@ pub struct Proxy {
     /// Per i canali ricevuti nella stanza: solo indirizzi pubblici. È un percorso con un token
     /// proprio, non un parametro, così una playlist ostile non può cambiare livello di fiducia.
     pub peer_base: String,
+    /// Pagina con i lettori di YouTube, Twitch e TikTok. È su `localhost`, l'unico nome che Twitch accetta senza https.
+    pub embed: String,
     any: Client,
     public: Client,
 }
@@ -66,7 +68,7 @@ impl Proxy {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let token = || data_encoding::HEXLOWER.encode(&rand::random::<[u8; 16]>());
-        let (own, peer) = (token(), token());
+        let (own, peer, embed) = (token(), token(), token());
         let client = || Client::builder().user_agent(UA).connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(20));
         let public_only = redirect::Policy::custom(|a| {
             if a.previous().len() > 10 || !is_public_url(a.url()) { a.error("redirect rifiutato") } else { a.follow() }
@@ -74,12 +76,14 @@ impl Proxy {
         let proxy = Self {
             base: format!("http://127.0.0.1:{port}/{own}"),
             peer_base: format!("http://127.0.0.1:{port}/{peer}"),
+            embed: format!("http://localhost:{port}/{embed}"),
             any: client().build().map_err(|e| e.to_string())?,
             public: client().no_proxy().dns_resolver(PublicDns).redirect(public_only).build().map_err(|e| e.to_string())?,
         };
         let app = Router::new()
             .route(&format!("/{own}"), get(serve).with_state((proxy.clone(), false)))
-            .route(&format!("/{peer}"), get(serve).with_state((proxy.clone(), true)));
+            .route(&format!("/{peer}"), get(serve).with_state((proxy.clone(), true)))
+            .route(&format!("/{embed}"), get(embed_page));
         tokio::spawn(async move { axum::serve(listener, app).await });
         Ok(proxy)
     }
@@ -94,6 +98,33 @@ impl Proxy {
             }
         }
         Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// Titolo di un video e, per i link brevi di TikTok, indirizzo completo.
+    pub async fn video(&self, url: &str) -> Result<(String, String), String> {
+        let parsed = Url::parse(url).map_err(|_| "Indirizzo non valido")?;
+        let host = parsed.host_str().unwrap_or("");
+        let time = Duration::from_secs(10);
+        let mut full = url.to_string();
+        let api = match host {
+            "www.youtube.com" => "https://www.youtube.com/oembed?format=json",
+            "www.tiktok.com" | "vm.tiktok.com" | "vt.tiktok.com" => {
+                if host != "www.tiktok.com" || parsed.path().starts_with("/t/") {
+                    full = self.public.get(parsed).timeout(time).send().await.map_err(explain)?.url().to_string();
+                }
+                "https://www.tiktok.com/oembed"
+            }
+            _ => return Err("Link non riconosciuto".into()),
+        };
+        let mut ask = Url::parse(api).map_err(|e| e.to_string())?;
+        ask.query_pairs_mut().append_pair("url", &full);
+        // Il titolo è un di più: senza, il video si apre lo stesso.
+        let title = async {
+            let text = self.public.get(ask).timeout(time).send().await.ok()?.text().await.ok()?;
+            let info: serde_json::Value = serde_json::from_str(&text).ok()?;
+            Some(info["title"].as_str()?.chars().take(120).collect())
+        };
+        Ok((full, title.await.unwrap_or_default()))
     }
 
     async fn fetch(&self, src: &Source, peer: bool, range: Option<&str>) -> Result<reqwest::Response, String> {
@@ -122,6 +153,13 @@ impl Proxy {
         }
         Ok(kind(&head))
     }
+}
+
+const EMBED_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.youtube.com https://player.twitch.tv; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://player.twitch.tv https://www.tiktok.com";
+
+async fn embed_page() -> Response {
+    // YouTube rifiuta i lettori che non dicono da dove arrivano.
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CONTENT_SECURITY_POLICY, EMBED_CSP), (header::REFERRER_POLICY, "strict-origin-when-cross-origin")], include_str!("embed.html")).into_response()
 }
 
 fn kind(head: &[u8]) -> &'static str {

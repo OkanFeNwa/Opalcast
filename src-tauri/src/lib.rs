@@ -36,6 +36,7 @@ fn boot(app: State<App>) -> Value {
     json!({
         "proxy": app.proxy.base,
         "peerProxy": app.proxy.peer_base,
+        "embed": app.proxy.embed,
         "lists": store.data.lists,
         "prefs": store.data.prefs,
         "version": env!("CARGO_PKG_VERSION"),
@@ -139,6 +140,11 @@ fn remove_list(app: State<App>, id: String) -> Res<Vec<List>> {
 #[tauri::command]
 async fn probe(app: State<'_, App>, source: Source, peer: bool) -> Res<&'static str> {
     app.proxy.probe(source, peer).await
+}
+
+#[tauri::command]
+async fn video_info(app: State<'_, App>, url: String) -> Res<(String, String)> {
+    app.proxy.video(&url).await
 }
 
 fn vlc() -> Option<PathBuf> {
@@ -246,7 +252,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, channels, save_prefs, add_list, add_file, refresh_list, enable_list, remove_list,
-            probe, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report,
+            probe, video_info, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report,
             update::check_update, update::install_update
         ])
         .build(tauri::generate_context!())

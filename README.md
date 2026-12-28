@@ -16,6 +16,7 @@ Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire dive
 - **Liste:** aggiungi quante liste M3U vuoi, da link o da file. I canali finiscono in un solo menù per categorie. Se un canale è in più liste compare una volta sola e puoi scegliere la fonte.
 - **Menù:** ricerca, preferiti e recenti. Con il tasto destro su un canale hai preferiti, fonti e VLC. Si può nascondere.
 - **Video:** a schermo intero, oppure a tutta finestra.
+- **Link:** incolla un video di YouTube o TikTok, oppure un canale o un video di Twitch, e guardalo anche in stanza.
 - **Mini player:** una finestra piccola sempre in primo piano, da mettere dove vuoi.
 - **Fonti di riserva:** se un canale non parte Opalcast prova le altre fonti; quelli che non si raggiungono finiscono in una categoria a parte.
 - **Diretta:** vedi di quanti secondi sei indietro e torni in diretta con un clic.
@@ -41,7 +42,7 @@ Servono Rust, i Build Tools di Visual Studio e Node.js.
 
 Il risultato è `dist\Opalcast-Setup.exe`.
 
-I test si avviano da `src-tauri` con `cargo test`. `cargo test -- --ignored` prova anche la stanza via internet. `node test/names.mjs` prova il riconoscimento dei canali doppi.
+I test si avviano da `src-tauri` con `cargo test`. `cargo test -- --ignored` prova anche la stanza via internet. `node test/names.mjs` prova il riconoscimento dei canali doppi, `node test/links.mjs` quello dei link.
 
 Per la struttura del codice vedi [docs/progetto.md](docs/progetto.md).
 

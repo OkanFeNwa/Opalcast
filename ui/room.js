@@ -1,8 +1,8 @@
 import { $, h, icon, invoke, label, prefs, save, toast } from './core.js';
-import { apply, follow, goLive, open, player, position, release } from './player.js';
+import { apply, follow, goLive, live, open, player, position, release } from './player.js';
 
 const panel = $('room'), button = $('room-toggle');
-export const room = { active: false, host: false, find: url => null };
+export const room = { active: false, find: url => null, onend() {} };
 let host = false, invite = '', peer = null, seq = 0, busy = false, error = '';
 
 export function toggle(show = panel.inert) {
@@ -31,7 +31,7 @@ function draw() {
       host && h('div', { className: 'code' }, h('code', { title: invite }, invite), h('button', { className: 'chip', onclick: copy }, 'Copia')),
       h('div', { className: 'who' }, h('i', {}, myName()[0].toUpperCase()), myName(), h('small', {}, 'tu')),
       peer && h('div', { className: 'who' }, h('i', {}, peer[0].toUpperCase()), peer, h('small', {}, 'in collegamento')),
-      h('p', {}, h('small', {}, "Pausa e cambio canale valgono per entrambi. L'indirizzo del canale viene inviato all'altra persona: se la tua lista è personale, può contenere le tue credenziali.")),
+      h('p', {}, h('small', {}, "Pausa, cambio canale e link valgono per entrambi. La posizione la decide chi ospita. L'indirizzo del canale viene inviato all'altra persona: se la tua lista è personale, può contenere le tue credenziali. Opalcast non lo salva e lo dimentica quando la stanza si chiude.")),
       h('button', { className: 'btn bad', onclick: leave }, host ? 'Chiudi la stanza' : 'Esci dalla stanza'),
     ].filter(Boolean));
     return;
@@ -55,7 +55,7 @@ export const myName = () => prefs.settings.name || 'Ospite';
 
 async function start(work, asHost) {
   if (busy) return;
-  busy = true; error = ''; host = room.host = asHost; seq = 0; peer = null;
+  busy = true; error = ''; host = asHost; seq = 0; peer = null;
   draw();
   try {
     invite = await work() ?? '';
@@ -80,6 +80,7 @@ function end() {
   room.active = false; peer = null;
   release();
   draw();
+  room.onend();
 }
 
 const early = [];
@@ -107,7 +108,7 @@ function handle({ type, data }) {
     } else if (data.playing !== player.playing) {
       apply(data.playing);
       if (theirs) toast(`${peer ?? 'Ospite'} ha ${data.playing ? 'ripreso la visione' : 'messo in pausa'}`);
-    } else if (fresh && data.playing) {
+    } else if (fresh && data.playing && live()) {
       // Un "riproduci" quando si sta già guardando significa "torna in diretta": le versioni vecchie lo ignorano.
       goLive();
       if (theirs) toast(`${peer ?? 'Ospite'} è tornato in diretta`);

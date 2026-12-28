@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="it"><meta charset="utf-8"><title>Video</title>
+<style>html,body,#p,iframe{margin:0;width:100%;height:100%;border:0;background:#000;overflow:hidden;display:block}</style>
+<div id="p"></div>
+<script>
+// Pagina isolata dall'app: qui girano gli script ufficiali dei siti, che con Opalcast scambiano solo questi messaggi.
+const { site, id, video, start, playing, volume, muted, app } = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+const tell = (type, value) => parent.postMessage({ type, value }, app);
+const load = src => new Promise((ok, no) => document.head.append(Object.assign(document.createElement('script'), { src, onload: ok, onerror: no })));
+let act = {}, now = () => null;
+
+const sites = {
+  async youtube() {
+    const ready = new Promise(ok => { window.onYouTubeIframeAPIReady = ok; });
+    await load('https://www.youtube.com/iframe_api');
+    await ready;
+    const p = new YT.Player('p', { host: 'https://www.youtube-nocookie.com', videoId: id, playerVars: { autoplay: +playing, start, playsinline: 1, rel: 0, fs: 0, origin: location.origin }, events: {
+      onReady() {
+        act = { play: () => p.playVideo(), pause: () => p.pauseVideo(), seek: t => p.seekTo(t, true), volume: ([v, m]) => { p.setVolume(v * 100); m ? p.mute() : p.unMute(); } };
+        now = () => ({ time: p.getCurrentTime(), duration: p.getDuration(), live: !!p.getVideoData?.().isLive });
+        act.volume([volume, muted]);
+        tell('ready');
+      },
+      onStateChange: e => tell('state', { 0: 'ended', 1: 'playing', 2: 'paused' }[e.data]),
+      onError: e => tell('error', [101, 150, 153].includes(e.data) ? "Chi ha pubblicato il video non permette di vederlo fuori da YouTube." : 'Il video non esiste o è privato.'),
+    } });
+  },
+  async twitch() {
+    await load('https://player.twitch.tv/js/embed/v1.js');
+    const p = new Twitch.Player('p', { width: '100%', height: '100%', parent: [location.hostname, new URL(app).hostname], autoplay: playing, muted, ...(video ? { video: 'v' + id, time: start + 's' } : { channel: id }) });
+    const on = (name, fn) => p.addEventListener(Twitch.Player[name], fn);
+    on('READY', () => {
+      act = { play: () => p.play(), pause: () => p.pause(), seek: t => video && p.seek(t), volume: ([v, m]) => { p.setVolume(v); p.setMuted(m); } };
+      now = () => ({ time: video ? p.getCurrentTime() : 0, duration: video ? p.getDuration() : 0, live: !video });
+      act.volume([volume, muted]);
+      tell('ready');
+    });
+    on('PLAYING', () => tell('state', 'playing'));
+    // Twitch segnala una pausa anche mentre salta o carica: conta solo se resta fermo.
+    on('PAUSE', () => setTimeout(() => p.isPaused() && tell('state', 'paused'), 500));
+    on('ENDED', () => tell('state', 'ended'));
+    on('OFFLINE', () => tell('error', 'Il canale Twitch non è in diretta.'));
+  },
+  async tiktok() {
+    const frame = document.createElement('iframe'), origin = 'https://www.tiktok.com';
+    const send = (type, value) => frame.contentWindow.postMessage({ 'x-tiktok-player': true, type, value }, origin);
+    let last = null;
+    addEventListener('message', e => {
+      if (e.source !== frame.contentWindow || e.origin !== origin) return;
+      const { type, value } = e.data ?? {};
+      if (type === 'onPlayerReady') {
+        // TikTok non ha un comando per il volume, solo muto.
+        act = { play: () => send('play'), pause: () => send('pause'), seek: t => send('seekTo', t), volume: ([v, m]) => send(m || !v ? 'mute' : 'unMute') };
+        now = () => { const t = last; last = null; return t; };
+        act.volume([volume, muted]);
+        tell('ready');
+      } else if (type === 'onStateChange') tell('state', { 0: 'ended', 1: 'playing', 2: 'paused' }[value]);
+      else if (type === 'onCurrentTime') last = { time: value.currentTime, duration: value.duration, live: false };
+      else if (type === 'onPlayerError' && value?.errorCode !== 3002) tell('error', 'Il video TikTok non è disponibile.');
+    });
+    frame.allow = 'autoplay; encrypted-media';
+    frame.src = `${origin}/player/v1/${id}?autoplay=${+playing}&rel=0&fullscreen_button=0`;
+    document.getElementById('p').replaceWith(frame);
+  },
+};
+addEventListener('message', e => { if (e.source === parent && e.origin === app) act[e.data.cmd]?.(e.data.value); });
+setInterval(() => { const t = now(); if (t) tell('time', t); }, 250);
+sites[site]().catch(() => tell('error', 'Il sito del video non è raggiungibile.'));
+</script>
+</html>

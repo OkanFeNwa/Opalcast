@@ -22,6 +22,7 @@
   <symbol id="i-source" viewBox="0 0 24 24"><path d="M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4"/></symbol>
   <symbol id="i-mini" viewBox="0 0 24 24"><path d="M20 10V7.500A2.500 2.500 0 0 0 17.500 5h-11A2.500 2.500 0 0 0 4 7.500v9A2.500 2.500 0 0 0 6.500 19H9"/><rect x="12" y="13" width="9" height="6" rx="1.500"/></symbol>
   <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-4.900M19 4v4h-4"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300"/></symbol>
   <symbol id="i-side" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.500"/><path d="M9.500 5v14"/></symbol>
   <symbol id="i-fill" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="M7 12h10M9.500 9.500L7 12l2.500 2.500M14.500 9.500L17 12l-2.500 2.500"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
@@ -45,11 +46,13 @@
   <header data-tauri-drag-region>
     <button class="icon" id="side-toggle" aria-controls="side" title="Menù canali (L)"><svg><use href="#i-side"/></svg></button>
     <button class="chip on" id="update" hidden></button>
+    <button class="chip" id="link-toggle" popovertarget="link" title="Guarda un video di YouTube, Twitch o TikTok"><svg><use href="#i-link"/></svg>Apri link</button>
     <button class="chip" id="room-toggle" aria-expanded="false" aria-controls="room"><i class="dot"></i><span>Guarda insieme</span><svg class="chev"><use href="#i-up"/></svg></button>
     <div class="wb"><button id="w-min" aria-label="Riduci"><svg><use href="#i-min"/></svg></button><button id="w-max" aria-label="Ingrandisci"><svg><use href="#i-max"/></svg></button><button id="w-close" aria-label="Chiudi"><svg><use href="#i-x"/></svg></button></div>
   </header>
   <section id="screen" data-state="empty">
     <video id="video" playsinline></video>
+    <div id="embed"></div>
     <div id="cover"></div>
     <section id="room" class="glass" aria-label="Guarda insieme" inert></section>
     <div id="bar" class="glass">
@@ -71,6 +74,12 @@
 </main>
 <dialog id="settings" class="glass" aria-label="Impostazioni"></dialog>
 <div id="context" class="glass" popover role="menu"></div>
+<form id="link" class="glass" popover>
+  <h2>Guarda un link</h2>
+  <input class="field" id="link-url" type="text" placeholder="YouTube, Twitch o TikTok" aria-label="Link del video" autocomplete="off" spellcheck="false">
+  <button class="btn main">Guarda</button>
+  <small>In stanza lo vedete insieme: pausa e posizione restano uguali.</small>
+</form>
 <div id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

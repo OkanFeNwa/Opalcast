@@ -51,6 +51,6 @@ export function logo(ch) {
   const initials = label(ch).name.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
   const box = h('i', { className: 'logo', style: 'font-style:normal' });
   if (!ch.logo) { box.textContent = initials; return box; }
-  box.append(h('img', { src: ch.logo, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: () => box.replaceChildren(initials) }));
+  box.append(h('img', { src: /^http:/i.test(ch.logo) ? `${boot.proxy}?${new URLSearchParams({ u: ch.logo })}` : ch.logo, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: () => box.replaceChildren(initials) }));
   return box;
 }

@@ -1,6 +1,7 @@
 import { $, boot, h, icon, invoke, label, logo, prefs, save, toast } from './core.js';
+import { isShort, videoLink } from './links.js';
 import { sameKey } from './names.js';
-import { apply, goLive, live, open, player } from './player.js';
+import { apply, goLive, live, close, open, player } from './player.js';
 import { room, share, toggle } from './room.js';
 import { checkUpdate, applySettings, lists, openSettings, setLists } from './settings.js';
 
@@ -15,7 +16,10 @@ const opened = new Set();
 let order = [];
 room.find = url => byUrl.get(url);
 
-const keyOf = ch => sameKey(ch.name);
+const LINK = 'Video da link';
+const keyOf = ch => ch.groups?.[0] === LINK ? ch.url : sameKey(ch.name);
+/** Canale delle liste dell'altra persona: vale solo finché dura la stanza e non si salva. */
+const isBorrowed = ch => !!ch?.peer && !videoLink(ch.url);
 const isCurrent = ch => !!player.channel && keyOf(ch) === keyOf(player.channel);
 /** La fonte scelta dall'utente, altrimenti quella richiesta. */
 function pick(ch) {
@@ -125,9 +129,44 @@ function choose(ch) {
   if (isCurrent(ch)) { if (screen.dataset.state === 'error') retry(); return; }
   start(pick(ch));
 }
-const start = ch => { tried.clear(); go(ch); };
-const go = ch => share({ channel: ch }) || open(ch);
+const start = ch => { tried.clear(); share({ channel: ch }) || open(ch); };
 const retry = () => { tried.clear(); open(player.channel); };
+
+// ---- Link di YouTube, Twitch e TikTok ----
+async function openLink(text) {
+  let link = videoLink(text), name = link?.site === 'twitch' ? link.video ? 'Video di Twitch' : link.id : '';
+  if (!link && !isShort(text)) throw 'Link non riconosciuto: usa un video di YouTube o TikTok, oppure un canale o un video di Twitch';
+  if (!name) {
+    const [full, title] = await invoke('video_info', { url: link?.url ?? text.trim() });
+    link ??= videoLink(full);
+    if (!link) throw 'Questo link di TikTok non porta a un video';
+    name = title.trim() || `Video di ${link.site === 'youtube' ? 'YouTube' : 'TikTok'}`;
+  }
+  start({ name, url: link.url, logo: '', groups: [LINK] });
+}
+$('link').onsubmit = async e => {
+  e.preventDefault();
+  const go = $('link').querySelector('.btn');
+  go.disabled = true;
+  try { await openLink($('link-url').value); $('link').hidePopover(); $('link-url').value = ''; } catch (e) { toast(e); }
+  go.disabled = false;
+};
+$('link').ontoggle = e => { if (e.newState === 'open') $('link-url').focus(); };
+// Un link incollato fuori dai campi si apre subito.
+addEventListener('paste', e => {
+  const text = e.clipboardData.getData('text');
+  if (!e.target.closest?.('input') && !$('settings').open && (videoLink(text) || isShort(text))) openLink(text).catch(toast);
+});
+room.onend = async () => {
+  if (!isBorrowed(player.channel)) return;
+  await mini(false);
+  if (document.body.classList.contains('full')) await full(false);
+  fillWindow(false);
+  close();
+  cover('empty');
+  draw();
+};
+player.onuser = playing => { if (!share({ playing })) apply(playing); };
 
 // ---- Fonti di riserva ----
 /** Fonti già provate per il canale aperto. */
@@ -154,10 +193,10 @@ function sourceState(state, gone) {
     if (gone) mark(ch, true);
     tried.add(ch.url);
     const other = nextSource(ch);
-    // In stanza decide chi ospita, altrimenti le due app si rincorrono.
-    if (!other || (room.active && !room.host)) return false;
+    // In stanza l'indirizzo andrebbe all'altra persona e può contenere credenziali: lì sceglie solo l'utente.
+    if (!other || room.active) return false;
     toast(`Provo un'altra fonte: ${other.list}`);
-    room.active ? go(other) : open(other, player.playing);
+    open(other, player.playing);
     return true;
   }
   return false;
@@ -199,7 +238,7 @@ function contextMenu(e) {
     onVideo && !document.body.classList.contains('full') && item(document.body.classList.contains('fill') ? 'Riduci nella finestra' : 'Riempi la finestra', () => fillWindow()),
     onVideo && item(before ? 'Finestra normale' : 'Mini player', () => mini()),
     onVideo && item(document.body.classList.contains('full') ? 'Esci da schermo intero' : 'Schermo intero', () => full()),
-    boot.vlc && !ch.peer && item('Apri in VLC', () => vlc(ch)),
+    boot.vlc && !ch.peer && !videoLink(ch.url) && item('Apri in VLC', () => vlc(ch)),
     ...sourceList(box, ch),
   ].filter(Boolean));
   box.showPopover();
@@ -244,7 +283,7 @@ function cover(state, info) {
   if (state === 'on') return box.replaceChildren(...(info === 'audio' ? [h('div', { className: 'msg' }, h('h1', {}, 'Solo audio'), h('p', {}, 'Se questo canale dovrebbe avere un video, il suo formato non è supportato qui: prova in VLC.'))] : []));
   if (state === 'loading') return box.replaceChildren(h('div', { className: 'msg' }, h('div', { className: 'load' }, logo(ch)), h('p', {}, label(ch).name)));
   if (state === 'error') return box.replaceChildren(h('div', { className: 'msg' }, h('h1', {}, label(ch).name), h('p', {}, tried.size > 1 ? `Nessuna delle ${tried.size} fonti funziona. ${info}` : info),
-    h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: retry }, 'Riprova'), boot.vlc && !ch.peer && h('button', { className: 'btn', onclick: () => vlc() }, 'Apri in VLC'), h('button', { className: 'btn', onclick: () => step(1) }, 'Canale successivo'))));
+    h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: retry }, 'Riprova'), boot.vlc && !ch.peer && !videoLink(ch.url) && h('button', { className: 'btn', onclick: () => vlc() }, 'Apri in VLC'), h('button', { className: 'btn', onclick: () => step(1) }, 'Canale successivo'))));
   const some = channels.length > 0;
   box.replaceChildren(h('div', { className: 'msg' }, h('img', { src: 'icona.svg', width: 92, height: 92, alt: '' }),
     h('h1', {}, some ? 'Scegli un canale' : 'Aggiungi la tua prima lista'),
@@ -268,7 +307,7 @@ player.onstate = (state, info, gone) => {
   sourceButton();
   navigator.mediaSession.metadata = new MediaMetadata({ title: name, artist: 'Opalcast' });
   navigator.mediaSession.playbackState = player.playing ? 'playing' : 'paused';
-  if (state === 'on' && prefs.last?.url !== ch.url) {
+  if (state === 'on' && !isBorrowed(ch) && prefs.last?.url !== ch.url) {
     prefs.last = ch;
     prefs.recents = [ch, ...prefs.recents.filter(c => !isCurrent(c))].slice(0, 30);
     save();
@@ -283,6 +322,7 @@ const isFavorite = ch => prefs.favorites.some(c => keyOf(c) === keyOf(ch));
 const star = () => { const on = !!player.channel && isFavorite(player.channel); $('star').classList.toggle('on', on); $('star').ariaPressed = on; };
 function favorite(ch = player.channel) {
   if (!ch) return;
+  if (isBorrowed(ch)) return toast("Questo canale è dell'altra persona: puoi salvare solo quelli delle tue liste");
   const had = isFavorite(ch);
   prefs.favorites = had ? prefs.favorites.filter(c => keyOf(c) !== keyOf(ch)) : [...prefs.favorites, ch];
   save(); star();
@@ -398,12 +438,24 @@ function wake() {
   document.body.classList.remove('idle');
   clearTimeout(idle);
   idle = setTimeout(() => {
+    if (document.body.classList.contains('embed') && $('toasts').firstChild) return;
     if (screen.dataset.state === 'on' && !document.querySelector(':popover-open')) document.body.classList.add('idle');
   }, 2600);
 }
+// Gli avvisi stanno al posto dei comandi: finché ce n'è uno i lettori dei siti non si allargano.
+new MutationObserver(() => document.body.classList.contains('embed') && wake()).observe($('toasts'), { childList: true });
 let mouse = '';
 // Quando i comandi si spostano il browser simula un movimento del mouse fermo: non deve riaprirli.
 $('stage').onpointermove = e => { const at = `${e.screenX},${e.screenY}`; if (at !== mouse) { mouse = at; wake(); } };
+// Sopra i lettori dei siti la pagina non vede il mouse: lo si chiede a Windows.
+let cursor = '';
+setInterval(async () => {
+  if (!document.body.classList.contains('embed') || document.hidden) return;
+  const { x, y } = await window.__TAURI__.window.cursorPosition(), p = await win.outerPosition(), z = await win.outerSize(), at = `${x},${y}`;
+  if (at === cursor) return;
+  cursor = at;
+  if (x >= p.x && y >= p.y && x < p.x + z.width && y < p.y + z.height) wake();
+}, 300);
 $('stage').onpointerdown = $('sources').ontoggle = $('context').ontoggle = wake;
 
 // ---- Finestra e tastiera ----
@@ -452,6 +504,9 @@ applySettings();
 volume();
 side();
 await reload();
+// Le versioni fino alla 0.1.6 salvavano anche i canali ricevuti nella stanza.
+prefs.recents = prefs.recents.filter(c => !isBorrowed(c));
+if (isBorrowed(prefs.last)) prefs.last = null;
 if (prefs.settings.resume && prefs.last) open(pick(prefs.last));
 if (prefs.settings.autoRefresh) {
   const web = lists.all.filter(l => l.enabled && /^https?:/i.test(l.source));

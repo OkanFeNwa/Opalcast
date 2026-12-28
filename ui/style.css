@@ -83,6 +83,23 @@ header{transition:opacity .3s,transform .35s var(--ease);height:52px;display:fle
 #video{width:100%;height:100%;display:block;opacity:0;transition:opacity .45s ease}
 #screen[data-state=on]{background:#000}
 #screen[data-state=on] #video{opacity:1}
+/* Twitch si mette in pausa se qualcosa copre il lettore, anche solo durante una dissolvenza:
+   qui niente si sovrappone e i comandi compaiono e spariscono di netto. */
+body.embed :is(#bar,#room,header){transition:none}
+body.embed.idle #bar{visibility:hidden}
+#screen:has(#room:not([inert])) #embed{right:338px}
+body.embed #cover{display:none}
+body.embed #toasts{top:auto;bottom:26px}
+body.embed .toast{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(560px,80vw)}
+body.embed .toast:not(:last-child){display:none}
+body.embed.mini #toasts{bottom:10px}
+#embed{position:absolute;inset:0 0 88px}
+#embed iframe{width:100%;height:100%;border:0;display:block}
+.idle #embed{bottom:0}
+body:not(.embed) #embed,body.embed :is(#vlc,#video){display:none}
+body.embed.fill:not(.idle) #embed{top:52px}
+body.mini #embed{bottom:56px;right:0!important;pointer-events:none}
+body.mini.idle #embed{bottom:0}
 #cover{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px 24px 90px;overflow:auto}
 #screen[data-state=on] #cover{pointer-events:none}
 .msg{max-width:430px;display:grid;gap:12px;justify-items:center;animation:rise .4s var(--ease)}
@@ -111,6 +128,13 @@ header{transition:opacity .3s,transform .35s var(--ease);height:52px;display:fle
 #source{anchor-name:--source}
 [popover]{position:fixed;inset:auto;margin:0;padding:6px;overflow-y:auto;color:inherit;background:rgba(20,19,26,.88)}
 #sources{position-anchor:--source;right:anchor(right);bottom:calc(anchor(top) + 14px);width:300px;max-height:min(320px,60vh)}
+#link-toggle{display:flex;align-items:center;gap:7px;anchor-name:--link}
+#link-toggle svg{width:15px;height:15px}
+#link{position-anchor:--link;right:anchor(right);top:calc(anchor(bottom) + 10px);width:310px;padding:14px;gap:10px}
+#link:popover-open{display:grid}
+#link h2{padding:0}
+#link .btn{display:block;text-align:center;padding:7px 14px;border-radius:7px}
+#link .btn:is(:hover,:focus-visible){background:var(--acc)}
 #context{width:270px;max-height:calc(100vh - 16px)}
 [popover] h2{font-size:13px;font-weight:600;padding:6px 8px}
 [popover] button{display:grid;width:100%;padding:7px 8px;border-radius:6px;text-align:left}
@@ -225,7 +249,7 @@ body.mini .msg{gap:6px}
 body.mini .msg h1{font-size:14px}
 body.mini .msg p{font-size:12px}
 body.mini .msg .btn:not(.main){display:none}
-body.mini #toasts{left:50%;top:8px}
+body.mini:not(.embed) #toasts{left:50%;top:8px}
 @container (max-width:340px){.now{visibility:hidden}}
 @media(max-width:900px){body{--side-full:236px}body:not(.narrow,.fill,.full,.mini){--side:236px}#volume{width:64px}.add{grid-template-columns:1fr 1fr}}
 
