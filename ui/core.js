@@ -30,7 +30,7 @@ export function toast(text) {
 
 export const boot = await invoke('boot');
 export const defaults = { resume: true, autoRefresh: true, autoUpdate: true, buffer: 'normal', quality: 0, subs: false, glass: 55, accent: 'lavanda', motion: true, onTop: false, name: '' };
-export const prefs = { volume: 0.8, muted: false, favorites: [], recents: [], last: null, narrow: false, sources: {}, ...boot.prefs };
+export const prefs = { volume: 0.8, muted: false, favorites: [], recents: [], last: null, narrow: false, sources: {}, dead: {}, listSort: null, mini: null, ...boot.prefs };
 prefs.settings = { ...defaults, ...prefs.settings };
 
 let timer;

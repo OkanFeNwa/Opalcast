@@ -2,7 +2,7 @@ import { $, h, icon, invoke, label, prefs, save, toast } from './core.js';
 import { apply, follow, goLive, open, player, position, release } from './player.js';
 
 const panel = $('room'), button = $('room-toggle');
-export const room = { active: false, find: url => null };
+export const room = { active: false, host: false, find: url => null };
 let host = false, invite = '', peer = null, seq = 0, busy = false, error = '';
 
 export function toggle(show = panel.inert) {
@@ -39,7 +39,8 @@ function draw() {
   const code = h('input', { className: 'field', placeholder: 'Incolla invito', ariaLabel: 'Invito', autocomplete: 'off', spellcheck: false });
   const name = h('input', { className: 'field', value: prefs.settings.name, placeholder: 'Il tuo nome', ariaLabel: 'Il tuo nome', maxLength: 24, onchange: () => { prefs.settings.name = name.value.trim(); save(); } });
   const enter = () => code.value.trim() && start(() => invoke('room_join', { name: myName(), invite: code.value }), false);
-  code.onkeydown = e => e.key === 'Enter' && enter();
+  // Con le graffe: un gestore che restituisce false blocca il tasto.
+  code.onkeydown = e => { if (e.key === 'Enter') enter(); };
   panel.replaceChildren(...[
     top('Guarda insieme'), name,
     h('button', { className: 'btn main', disabled: busy, onclick: () => start(() => invoke('room_create', { name: myName(), channel: player.channel, playing: player.playing }), true) }, busy ? 'Collegamento…' : 'Crea stanza'),
@@ -54,7 +55,7 @@ export const myName = () => prefs.settings.name || 'Ospite';
 
 async function start(work, asHost) {
   if (busy) return;
-  busy = true; error = ''; host = asHost; seq = 0; peer = null;
+  busy = true; error = ''; host = room.host = asHost; seq = 0; peer = null;
   draw();
   try {
     invite = await work() ?? '';

@@ -20,14 +20,18 @@ const isCurrent = ch => !!player.channel && keyOf(ch) === keyOf(player.channel);
 /** La fonte scelta dall'utente, altrimenti quella richiesta. */
 function pick(ch) {
   const all = sources.get(keyOf(ch)) ?? [];
-  return all.find(c => c.url === prefs.sources[keyOf(ch)]) ?? byUrl.get(ch.url) ?? ch;
+  const want = all.find(c => c.url === prefs.sources[keyOf(ch)]) ?? byUrl.get(ch.url) ?? ch;
+  return prefs.dead[want.url] ? all.find(c => !prefs.dead[c.url]) ?? want : want;
 }
+/** Vero se nessuna fonte del canale è raggiungibile. */
+const isDead = ch => !!sources.get(keyOf(ch))?.every(c => prefs.dead[c.url]);
+const DEAD = 'Non raggiungibili';
 
 // ---- Menù ----
 function row(ch, i) {
   const { name, tag, hint } = label(ch);
   const on = isCurrent(ch);
-  const el = h('button', { className: 'ch' + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : ''), title: hint ? `${name}\n${hint}` : name, onclick: () => choose(ch) }, logo(ch), h('span', {}, name), tag && h('em', {}, tag), on && eq(),
+  const el = h('button', { className: 'ch' + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : '') + (isDead(ch) ? ' dead' : ''), title: hint ? `${name}\n${hint}` : name, onclick: () => choose(ch) }, logo(ch), h('span', {}, name), tag && h('em', {}, tag), on && eq(),
     // Da tastiera la stessa azione è nel menù contestuale.
     h('i', { className: 'star', ariaHidden: 'true', title: 'Preferito', onclick: e => { e.stopPropagation(); favorite(ch); } }, icon('star')));
   el.channel = ch;
@@ -65,16 +69,37 @@ function draw() {
   order = [...groups.values()].flat();
   for (const [name, items] of groups) {
     const box = h('div');
+    const open = () => {
+      if (name === DEAD) box.append(h('button', { className: 'chip back', onclick: () => { prefs.dead = {}; save(); regroup(); } }, 'Rimetti tutti nelle categorie'));
+      fill(box, items);
+    };
     const head = h('button', { className: 'group', ariaExpanded: opened.has(name), onclick: () => {
       const show = !opened.has(name);
       show ? opened.add(name) : opened.delete(name);
       head.ariaExpanded = show;
       box.replaceChildren();
-      if (show) fill(box, items);
+      if (show) open();
     } }, icon('up'), name, h('small', {}, items.length.toLocaleString('it')));
     menu.append(head, box);
-    if (opened.has(name)) fill(box, items);
+    if (opened.has(name)) open();
   }
+}
+
+let stale = false;
+/** Distribuisce i canali nelle categorie. */
+function regroup() {
+  stale = false;
+  const all = {}, dead = [];
+  for (const c of channels) {
+    if (isDead(c)) dead.push(c);
+    else for (const g of c.groups.length ? c.groups : ['Undefined']) (all[NAMES[g] ?? g] ??= []).push(c);
+  }
+  groups = new Map(Object.keys(all).sort((a, b) => (a === 'Altri') - (b === 'Altri') || a.localeCompare(b, 'it')).map(g => [g, all[g]]));
+  if (groups.size === 1) opened.add([...groups.keys()][0]);
+  if (dead.length) groups.set(DEAD, dead);
+  const top = menu.scrollTop;
+  draw();
+  menu.scrollTop = top;
 }
 
 async function reload() {
@@ -82,13 +107,12 @@ async function reload() {
   byUrl = new Map(listed.map(c => [c.url, c]));
   sources = Map.groupBy(listed, keyOf);
   channels = [...sources.values()].map(all => ({ ...pick(all[0]), groups: [...new Set(all.flatMap(c => c.groups))] }));
-  const all = {};
-  for (const c of channels) for (const g of c.groups.length ? c.groups : ['Undefined']) (all[NAMES[g] ?? g] ??= []).push(c);
-  groups = new Map(Object.keys(all).sort((a, b) => (a === 'Altri') - (b === 'Altri') || a.localeCompare(b, 'it')).map(g => [g, all[g]]));
+  // I link cambiano a ogni aggiornamento: si dimentica chi non c'è più.
+  for (const url in prefs.dead) if (!byUrl.has(url)) delete prefs.dead[url];
+  regroup();
   if (groups.size === 1) opened.add([...groups.keys()][0]);
   const on = lists.all.filter(l => l.enabled).length;
   $('summary').replaceChildren(`${channels.length.toLocaleString('it')} canali`, h('br'), h('small', {}, on === 1 ? '1 lista attiva' : `${on} liste attive`));
-  draw();
   if (!player.channel) cover('empty'); else sourceButton();
 }
 lists.onchange = () => reload().catch(toast);
@@ -98,10 +122,46 @@ $('q').oninput = () => { clearTimeout(typing); typing = setTimeout(draw, 120); }
 
 // ---- Riproduzione ----
 function choose(ch) {
-  if (isCurrent(ch)) { if (screen.dataset.state === 'error') open(player.channel); return; }
+  if (isCurrent(ch)) { if (screen.dataset.state === 'error') retry(); return; }
   start(pick(ch));
 }
-const start = ch => share({ channel: ch }) || open(ch);
+const start = ch => { tried.clear(); go(ch); };
+const go = ch => share({ channel: ch }) || open(ch);
+const retry = () => { tried.clear(); open(player.channel); };
+
+// ---- Fonti di riserva ----
+/** Fonti già provate per il canale aperto. */
+const tried = new Set();
+let trying = '';
+const nextSource = ch => ch.peer ? undefined : (sources.get(keyOf(ch)) ?? []).filter(c => c.url !== ch.url && !tried.has(c.url)).sort((a, b) => !!prefs.dead[a.url] - !!prefs.dead[b.url])[0];
+function mark(ch, dead) {
+  if (!byUrl.has(ch.url) || !!prefs.dead[ch.url] === dead) return;
+  if (dead) prefs.dead[ch.url] = Date.now(); else delete prefs.dead[ch.url];
+  save();
+  // Le categorie cambiano al prossimo canale, per non spostare il menù sotto il mouse.
+  stale = true;
+  for (const el of menu.querySelectorAll('.ch.on')) el.classList.toggle('dead', isDead(ch));
+}
+/** Aggiorna lo stato delle fonti. Vero se ne prova un'altra. */
+function sourceState(state, gone) {
+  const ch = player.channel;
+  if (state === 'loading') {
+    if (trying !== keyOf(ch)) { trying = keyOf(ch); tried.clear(); if (stale) regroup(); }
+    player.wait = nextSource(ch) ? 15000 : 30000;
+  } else if (state === 'on') mark(ch, false);
+  // Senza rete la colpa non è del canale.
+  else if (navigator.onLine) {
+    if (gone) mark(ch, true);
+    tried.add(ch.url);
+    const other = nextSource(ch);
+    // In stanza decide chi ospita, altrimenti le due app si rincorrono.
+    if (!other || (room.active && !room.host)) return false;
+    toast(`Provo un'altra fonte: ${other.list}`);
+    room.active ? go(other) : open(other, player.playing);
+    return true;
+  }
+  return false;
+}
 
 // ---- Fonti e diretta ----
 function sourceButton() {
@@ -119,7 +179,7 @@ function sourceList(box, current) {
       prefs.sources[keyOf(ch)] = ch.url;
       save();
       if (ch.url !== player.channel?.url) start(ch);
-    } }, h('span', {}, tag ? `${name} · ${tag}` : name), h('small', {}, `${ch.list} · ${new URL(ch.url).hostname}`));
+    } }, h('span', {}, tag ? `${name} · ${tag}` : name), h('small', {}, `${ch.list} · ${prefs.dead[ch.url] ? 'non raggiungibile' : new URL(ch.url).hostname}`));
   })];
 }
 $('sources').onbeforetoggle = e => e.newState === 'open' && $('sources').replaceChildren(...sourceList($('sources'), player.channel));
@@ -137,6 +197,7 @@ function contextMenu(e) {
     onVideo && live() && item('Torna in diretta', toLive),
     item(isFavorite(ch) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti', () => favorite(ch)),
     onVideo && !document.body.classList.contains('full') && item(document.body.classList.contains('fill') ? 'Riduci nella finestra' : 'Riempi la finestra', () => fillWindow()),
+    onVideo && item(before ? 'Finestra normale' : 'Mini player', () => mini()),
     onVideo && item(document.body.classList.contains('full') ? 'Esci da schermo intero' : 'Schermo intero', () => full()),
     boot.vlc && !ch.peer && item('Apri in VLC', () => vlc(ch)),
     ...sourceList(box, ch),
@@ -166,13 +227,15 @@ $('live').onclick = toLive;
 
 function playPause() {
   if (!player.channel) return;
-  if (screen.dataset.state === 'error') return open(player.channel);
+  if (screen.dataset.state === 'error') return retry();
   if (!share({ playing: !player.playing })) apply(!player.playing);
 }
 function step(by) {
   if (!order.length) return;
-  const i = order.findIndex(isCurrent);
-  choose(order[(i + by + order.length) % order.length] ?? order[0]);
+  let i = order.findIndex(isCurrent);
+  if (i < 0 && by < 0) i = 0;
+  // Salta i canali che non si raggiungono.
+  for (let n = 0; n < order.length; n++) if (!isDead(order[i = (i + by + order.length) % order.length])) return choose(order[i]);
 }
 
 function cover(state, info) {
@@ -180,8 +243,8 @@ function cover(state, info) {
   screen.dataset.state = state;
   if (state === 'on') return box.replaceChildren(...(info === 'audio' ? [h('div', { className: 'msg' }, h('h1', {}, 'Solo audio'), h('p', {}, 'Se questo canale dovrebbe avere un video, il suo formato non è supportato qui: prova in VLC.'))] : []));
   if (state === 'loading') return box.replaceChildren(h('div', { className: 'msg' }, h('div', { className: 'load' }, logo(ch)), h('p', {}, label(ch).name)));
-  if (state === 'error') return box.replaceChildren(h('div', { className: 'msg' }, h('h1', {}, label(ch).name), h('p', {}, info),
-    h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: () => open(ch) }, 'Riprova'), boot.vlc && !ch.peer && h('button', { className: 'btn', onclick: () => vlc() }, 'Apri in VLC'), h('button', { className: 'btn', onclick: () => step(1) }, 'Canale successivo'))));
+  if (state === 'error') return box.replaceChildren(h('div', { className: 'msg' }, h('h1', {}, label(ch).name), h('p', {}, tried.size > 1 ? `Nessuna delle ${tried.size} fonti funziona. ${info}` : info),
+    h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: retry }, 'Riprova'), boot.vlc && !ch.peer && h('button', { className: 'btn', onclick: () => vlc() }, 'Apri in VLC'), h('button', { className: 'btn', onclick: () => step(1) }, 'Canale successivo'))));
   const some = channels.length > 0;
   box.replaceChildren(h('div', { className: 'msg' }, h('img', { src: 'icona.svg', width: 92, height: 92, alt: '' }),
     h('h1', {}, some ? 'Scegli un canale' : 'Aggiungi la tua prima lista'),
@@ -189,7 +252,8 @@ function cover(state, info) {
     !some && h('div', { className: 'row' }, h('button', { className: 'btn main', onclick: () => openSettings('Liste') }, lists.all.length ? 'Gestisci le liste' : 'Aggiungi una lista'))));
 }
 
-player.onstate = (state, info) => {
+player.onstate = (state, info, gone) => {
+  if (sourceState(state, gone)) return;
   const ch = player.channel, { name } = label(ch);
   cover(state, info);
   $('now-name').textContent = name;
@@ -236,9 +300,11 @@ function volume(v = prefs.volume, muted = prefs.muted) {
   const shown = muted ? 0 : prefs.volume;
   $('volume').value = shown;
   $('volume').style.setProperty('--v', `${shown * 100}%`);
+  $('volume-pct').value = `${Math.round(shown * 100)}%`;
   $('mute').replaceChildren(icon(shown ? 'sound' : 'mute'));
 }
 async function full(on = !document.body.classList.contains('full')) {
+  if (on) await mini(false);
   await win.setFullscreen(on);
   document.body.classList.toggle('full', on);
 }
@@ -246,6 +312,7 @@ async function full(on = !document.body.classList.contains('full')) {
 /** Il video occupa tutta la finestra, senza passare allo schermo intero. */
 function fillWindow(on = !document.body.classList.contains('fill')) {
   if (on && !player.channel) return;
+  if (on) mini(false);
   document.body.classList.toggle('fill', on);
   $('fill').classList.toggle('active', on);
   $('fill').ariaPressed = on;
@@ -260,6 +327,50 @@ function side(narrow = prefs.narrow) {
   $('side-toggle').ariaLabel = narrow ? 'Mostra il menù canali' : 'Nascondi il menù canali';
 }
 
+// ---- Mini player ----
+const { LogicalSize, PhysicalPosition, PhysicalSize } = window.__TAURI__.dpi;
+let before = null, moving = false;
+/** Rimpicciolisce la finestra e la tiene sopra le altre; ricorda dove l'utente l'ha messa. */
+async function mini(on = !before) {
+  if (on === !!before || moving || (on && !player.channel)) return;
+  moving = true;
+  try {
+    if (on) {
+      if (document.body.classList.contains('full')) { await win.setFullscreen(false); document.body.classList.remove('full'); }
+      fillWindow(false); toggle(false);
+      const max = await win.isMaximized();
+      if (max) await win.unmaximize();
+      before = { max, size: await win.innerSize(), at: await win.outerPosition() };
+      const screens = await window.__TAURI__.window.availableMonitors(), here = await window.__TAURI__.window.currentMonitor() ?? screens[0];
+      const { position: p, size: a } = here.workArea, w = Math.round(420 * here.scaleFactor), tall = Math.round(236 * here.scaleFactor), gap = Math.round(16 * here.scaleFactor);
+      const old = prefs.mini, fits = old && screens.some(({ position: s, size: z }) => old.x >= s.x - old.w / 2 && old.x + old.w / 2 <= s.x + z.width && old.y >= s.y && old.y + old.h / 2 <= s.y + z.height);
+      const to = fits ? old : { x: p.x + a.width - w - gap, y: p.y + a.height - tall - gap, w, h: tall };
+      document.body.classList.add('mini');
+      await win.setMinSize(new LogicalSize(280, 158));
+      await win.setSize(new PhysicalSize(to.w, to.h));
+      await win.setPosition(new PhysicalPosition(to.x, to.y));
+      await win.setAlwaysOnTop(true);
+    } else {
+      const { x, y } = await win.outerPosition(), { width, height } = await win.innerSize();
+      prefs.mini = { x, y, w: width, h: height }; save();
+      const { max, size, at } = before;
+      before = null;
+      document.body.classList.remove('mini');
+      await win.setAlwaysOnTop(prefs.settings.onTop);
+      await win.setSize(size);
+      await win.setPosition(at);
+      await win.setMinSize(new LogicalSize(720, 480));
+      if (max) await win.maximize();
+    }
+  } catch (e) { toast(e); } finally { moving = false; }
+  $('mini').title = `${before ? 'Torna alla finestra normale' : 'Mini player in primo piano'} (P)`;
+  $('mini').ariaPressed = !!before;
+  wake();
+}
+$('mini').onclick = () => mini();
+// Nel mini player la finestra si sposta trascinando il video.
+screen.addEventListener('mousedown', e => { if (before && e.button === 0 && !e.target.closest('#bar, button') && !document.querySelector(':popover-open')) e.detail === 2 ? mini(false) : win.startDragging(); });
+
 $('fill').onclick = () => fillWindow();
 $('side-toggle').onclick = () => side(!prefs.narrow);
 $('play').onclick = playPause;
@@ -268,7 +379,18 @@ $('vlc').onclick = () => vlc();
 $('full').onclick = () => full();
 $('mute').onclick = () => { volume(prefs.volume || 0.5, !prefs.muted); save(); };
 $('volume').oninput = e => { volume(+e.target.value, false); save(); };
-video.ondblclick = $('cover').ondblclick = e => { if (e.target === e.currentTarget) full(); };
+video.ondblclick = $('cover').ondblclick = e => { if (e.target === e.currentTarget && !before && !moving) full(); };
+const typed = $('volume-pct');
+typed.onfocus = () => typed.select();
+typed.onblur = () => volume();
+typed.onkeydown = e => {
+  if (e.key === 'Enter') {
+    const n = parseInt(typed.value, 10);
+    if (n >= 0) { volume(n / 100, false); save(); }
+  }
+  if (e.key === 'Enter' || e.key === 'Escape') { e.stopPropagation(); typed.blur(); }
+};
+for (const el of [$('mute'), $('volume'), typed]) el.addEventListener('wheel', e => { e.preventDefault(); volume(prefs.volume - Math.sign(e.deltaY) * 0.05, false); save(); }, { passive: false });
 
 // ---- Comandi che spariscono durante la visione ----
 let idle;
@@ -292,6 +414,7 @@ addEventListener('contextmenu', e => { if (!e.target.matches('input:not([type=ra
 addEventListener('keydown', e => {
   wake();
   if (e.ctrlKey) {
+    if (before && (e.key === 'f' || e.key === ',')) mini(false);
     if (e.key === 'f') { e.preventDefault(); fillWindow(false); side(false); $('q').select(); $('q').focus(); }
     if (e.key === ',') openSettings();
     return;
@@ -304,6 +427,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (e.key === 'Escape') {
+    if (before) return mini(false);
     if (document.body.classList.contains('full')) return full(false);
     if (document.body.classList.contains('fill')) return fillWindow(false);
     if ($('q').value) { $('q').value = ''; draw(); }
@@ -311,7 +435,7 @@ addEventListener('keydown', e => {
   }
   if (e.target.matches('input:not([type=range])')) return;
   if (e.key === ' ' && e.target.matches('button:focus-visible')) return;
-  const run = { ' ': playPause, f: () => full(), t: () => fillWindow(), l: () => document.body.classList.contains('fill') || side(!prefs.narrow), d: toLive, m: () => $('mute').click(), s: favorite, g: () => toggle(), ArrowUp: () => { volume(prefs.volume + 0.05, false); save(); }, ArrowDown: () => { volume(prefs.volume - 0.05, false); save(); }, PageUp: () => step(-1), PageDown: () => step(1) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  const run = { ' ': playPause, f: () => full(), t: () => fillWindow(), l: () => document.body.classList.contains('fill') || side(!prefs.narrow), d: toLive, p: () => mini(), m: () => $('mute').click(), s: favorite, g: () => toggle(), ArrowUp: () => { volume(prefs.volume + 0.05, false); save(); }, ArrowDown: () => { volume(prefs.volume - 0.05, false); save(); }, PageUp: () => step(-1), PageDown: () => step(1) }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (run) { e.preventDefault(); run(); }
 });
 
@@ -319,7 +443,7 @@ addEventListener('keydown', e => {
 if (prefs.version && prefs.version !== boot.version) toast(`Opalcast aggiornato alla versione ${boot.version}`);
 if (prefs.version !== boot.version) { prefs.version = boot.version; save(); }
 // Senza rete si riprova più tardi, in silenzio.
-const lookForUpdate = () => prefs.settings.autoUpdate && checkUpdate().catch(() => {});
+const lookForUpdate = () => checkUpdate().catch(() => {});
 setTimeout(lookForUpdate, 8000);
 setInterval(lookForUpdate, 6 * 3600e3);
 
@@ -328,7 +452,7 @@ applySettings();
 volume();
 side();
 await reload();
-if (prefs.settings.resume && prefs.last) open(byUrl.get(prefs.last.url) ?? prefs.last);
+if (prefs.settings.resume && prefs.last) open(pick(prefs.last));
 if (prefs.settings.autoRefresh) {
   const web = lists.all.filter(l => l.enabled && /^https?:/i.test(l.source));
   // Meglio una lista vecchia che nessuna: se l'aggiornamento fallisce resta quella salvata.

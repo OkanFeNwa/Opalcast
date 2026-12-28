@@ -77,7 +77,7 @@ async fn add(app: &App, name: String, source: String) -> Res<Vec<List>> {
     let text = read_source(app, &source).await?;
     let id = data_encoding::HEXLOWER.encode(&rand::random::<[u8; 8]>());
     let mut store = app.store();
-    store.put(List { id, name, source, enabled: true, count: 0, updated: now() }, &text)?;
+    store.put(List { id, name, source, enabled: true, count: 0, updated: now(), added: now() }, &text)?;
     Ok(store.data.lists.clone())
 }
 

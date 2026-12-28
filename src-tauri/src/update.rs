@@ -19,16 +19,16 @@ fn installed() -> bool {
     std::env::current_exe().is_ok_and(|exe| exe.with_file_name("uninstall.exe").exists())
 }
 
-/// Cerca e scarica. Restituisce la versione pronta da installare, se c'è.
+/// Cerca e, se richiesto, scarica. Restituisce la versione nuova, se c'è.
 #[tauri::command]
-pub async fn check_update(app: AppHandle, ready: State<'_, Ready>) -> Result<Option<String>, String> {
+pub async fn check_update(app: AppHandle, ready: State<'_, Ready>, download: bool) -> Result<Option<String>, String> {
     if !installed() {
         return Err("Questa copia di Opalcast non è installata e non può aggiornarsi".into());
     }
     let failed = |_| "Controllo degli aggiornamenti non riuscito".to_string();
     let Some(update) = app.updater().map_err(failed)?.check().await.map_err(failed)? else { return Ok(None) };
     let version = update.version.clone();
-    if ready.get().as_ref().is_none_or(|(u, _)| u.version != version) {
+    if download && ready.get().as_ref().is_none_or(|(u, _)| u.version != version) {
         let bytes = update.download(|_, _| {}, || {}).await.map_err(|_| "Download dell'aggiornamento non riuscito".to_string())?;
         *ready.get() = Some((update, bytes));
     }

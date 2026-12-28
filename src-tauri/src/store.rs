@@ -13,6 +13,9 @@ pub struct List {
     pub count: usize,
     /// Millisecondi dal 1970.
     pub updated: u64,
+    /// Come sopra; 0 per le liste aggiunte prima della 0.1.6.
+    #[serde(default)]
+    pub added: u64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -101,7 +104,7 @@ mod tests {
     #[test]
     fn merges_lists_and_survives_restart() {
         let dir = std::env::temp_dir().join(format!("opalcast-test-{}", std::process::id()));
-        let list = |id: &str| List { id: id.into(), name: id.into(), source: "x".into(), enabled: true, count: 0, updated: 0 };
+        let list = |id: &str| List { id: id.into(), name: id.into(), source: "x".into(), enabled: true, count: 0, updated: 0, added: 0 };
         let mut s = Store::open(dir.clone()).unwrap();
         s.put(list("a"), "#EXTINF:-1,A\nhttp://x/1\n#EXTINF:-1,B\nhttp://x/2").unwrap();
         s.put(list("b"), "#EXTINF:-1,A2\nhttp://x/1\n#EXTINF:-1,C\nhttp://x/3").unwrap();

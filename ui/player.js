@@ -2,16 +2,17 @@ import { $, boot, invoke, prefs } from './core.js';
 
 const video = $('video');
 const BUFFER = { basso: [2, 12], normal: [3, 30], alto: [6, 60] };
-let engine = null, kind = '', session = 0, watchdog, pausedAt = 0;
+let engine = null, kind = '', session = 0, watchdog, pausedAt = 0, started = false;
 
-export const player = { channel: null, playing: false, onstate() {} };
+/** wait: millisecondi prima di dichiarare muto un canale. */
+export const player = { channel: null, playing: false, wait: 30000, onstate() {} };
 
 const source = ch => ({ u: ch.url, a: ch.ua ?? '', r: ch.referer ?? '' });
 const isLive = () => kind === 'hls' && !!engine?.levels?.[engine.currentLevel]?.details?.live;
 
-function set(state, info) {
+function set(state, info, gone) {
   document.body.toggleAttribute('data-playing', state === 'on' && player.playing);
-  player.onstate(state, info);
+  player.onstate(state, info, gone);
 }
 
 function stop() {
@@ -24,19 +25,22 @@ function stop() {
   video.load();
 }
 
-function fail(text) {
+/** gone: il canale non è raggiungibile. Falso se ha già trasmesso o se manca solo il formato. */
+function fail(text, gone = !started) {
   stop();
-  set('error', text);
+  set('error', text, gone);
 }
 
+const UNSUPPORTED = 'Il formato video di questo canale non è supportato qui.';
 const REASONS = { 401: 'Il canale richiede un accesso.', 403: 'Il canale rifiuta il collegamento: può essere bloccato nel tuo paese.', 404: 'Il canale non esiste più a questo indirizzo.', 451: 'Il canale non è disponibile nel tuo paese.', 502: 'Il server del canale non è raggiungibile.' };
 
 export async function open(channel, playing = true) {
   stop();
   const mine = session;
+  started = false;
   Object.assign(player, { channel, playing });
   set('loading');
-  watchdog = setTimeout(() => fail('Il canale non risponde.'), 30000);
+  watchdog = setTimeout(() => fail('Il canale non risponde.'), player.wait);
   const src = source(channel);
   const url = `${channel.peer ? boot.peerProxy : boot.proxy}?${new URLSearchParams(src)}`;
   try {
@@ -65,9 +69,8 @@ function openHls(url) {
       recovered = true;
       return hls.recoverMediaError();
     }
-    fail(e.type === Hls.ErrorTypes.NETWORK_ERROR
-      ? REASONS[e.response?.code] ?? 'Il canale non risponde.'
-      : 'Il formato video di questo canale non è supportato qui.');
+    if (e.type === Hls.ErrorTypes.NETWORK_ERROR) fail(REASONS[e.response?.code] ?? 'Il canale non risponde.');
+    else fail(UNSUPPORTED, false);
   });
   hls.loadSource(url);
   hls.attachMedia(video);
@@ -84,7 +87,8 @@ function openStream(url) {
   const p = engine = mpegts.createPlayer({ type: kind === 'ts' ? 'mpegts' : 'flv', isLive: true, url, cors: true }, { autoCleanupSourceBuffer: true });
   p.on(mpegts.Events.ERROR, (type, detail, info) => {
     if (p !== engine) return;
-    fail(type === mpegts.ErrorTypes.NETWORK_ERROR ? REASONS[info?.code] ?? 'La trasmissione si è interrotta.' : 'Il formato video di questo canale non è supportato qui.');
+    if (type === mpegts.ErrorTypes.NETWORK_ERROR) fail(REASONS[info?.code] ?? 'La trasmissione si è interrotta.');
+    else fail(UNSUPPORTED, false);
   });
   p.attachMediaElement(video);
   p.load();
@@ -105,11 +109,11 @@ export function apply(playing) {
   set($('screen').dataset.state === 'on' ? 'on' : 'loading');
 }
 
-video.addEventListener('playing', () => { clearTimeout(watchdog); set('on', video.videoWidth ? '' : 'audio'); });
+video.addEventListener('playing', () => { started = true; clearTimeout(watchdog); set('on', video.videoWidth ? '' : 'audio'); });
 video.addEventListener('resize', () => { if ($('screen').dataset.state === 'on') set('on', video.videoWidth ? '' : 'audio'); });
 // Se l'utente ha messo in pausa durante il caricamento, il canale è comunque pronto.
 video.addEventListener('loadeddata', () => { if (!player.playing) { clearTimeout(watchdog); video.pause(); set('on', video.videoWidth ? '' : 'audio'); } });
-video.addEventListener('error', () => { if (!engine && video.getAttribute('src')) fail('Il formato video di questo canale non è supportato qui.'); });
+video.addEventListener('error', () => { if (!engine && video.getAttribute('src')) fail(UNSUPPORTED, false); });
 
 /** Punto di riproduzione da confrontare con quello dell'altra persona. */
 export function position() {

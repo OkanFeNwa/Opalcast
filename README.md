@@ -16,6 +16,8 @@ Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire dive
 - **Liste:** aggiungi quante liste M3U vuoi, da link o da file. I canali finiscono in un solo menù per categorie. Se un canale è in più liste compare una volta sola e puoi scegliere la fonte.
 - **Menù:** ricerca, preferiti e recenti. Con il tasto destro su un canale hai preferiti, fonti e VLC. Si può nascondere.
 - **Video:** a schermo intero, oppure a tutta finestra.
+- **Mini player:** una finestra piccola sempre in primo piano, da mettere dove vuoi.
+- **Fonti di riserva:** se un canale non parte Opalcast prova le altre fonti; quelli che non si raggiungono finiscono in una categoria a parte.
 - **Diretta:** vedi di quanti secondi sei indietro e torni in diretta con un clic.
 - **Guarda insieme:** crea una stanza, manda l'invito e guardate lo stesso canale. Pausa, ripresa e cambio canale valgono per entrambi.
 - **Impostazioni:** qualità, memoria di riserva, sottotitoli, colore, intensità del vetro, animazioni e altro.

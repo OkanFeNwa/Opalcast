@@ -1,4 +1,5 @@
 import { $, boot, defaults, h, icon, invoke, prefs, save, toast } from './core.js';
+import { parseLinks } from './names.js';
 import { limitQuality } from './player.js';
 
 const win = window.__TAURI__.window.getCurrentWindow();
@@ -29,37 +30,88 @@ const seg = (key, title, hint, choices) => opt(title, hint, h('div', { className
 const button = (text, onclick, cls = '') => h('button', { className: 'btn ' + cls, onclick }, text);
 
 /** Le azioni che cancellano dati chiedono un secondo clic. */
-function sure(text, work) {
-  const b = button(text, () => {
+function sure(text, work, b = h('button', { className: 'btn bad' }, text)) {
+  const kids = [...b.childNodes];
+  b.onclick = () => {
     if (b.dataset.sure) return work();
-    b.dataset.sure = 1; b.textContent = 'Confermi?';
-    setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 3000);
-  }, 'bad');
+    b.dataset.sure = 1; b.replaceChildren('Confermi?');
+    setTimeout(() => { delete b.dataset.sure; b.replaceChildren(...kids); }, 3000);
+  };
   return b;
 }
 
-let ready = null;
-const restart = () => invoke('install_update').catch(toast);
-/** Cerca un aggiornamento. Quando è pronto lo dice anche il pulsante in alto. */
+let found = null, downloading = null;
+const download = () => downloading ??= invoke('check_update', { download: true }).catch(e => { downloading = null; throw e; });
+async function update() {
+  const b = $('update'), text = b.textContent;
+  b.disabled = true; b.textContent = 'Scarico…';
+  try { await download(); await invoke('install_update'); } catch (e) { toast(e); }
+  b.disabled = false; b.textContent = text;
+}
+$('update').onclick = update;
+/** Cerca un aggiornamento e lo segnala in alto. Se sono automatici lo scarica anche, in sottofondo. */
 export async function checkUpdate() {
-  const version = await invoke('check_update');
-  if (version && version !== ready) {
-    ready = version;
+  const version = await invoke('check_update', { download: false });
+  if (version && version !== found) {
+    found = version;
+    downloading = null;
     $('update').hidden = false;
-    $('update').textContent = 'Riavvia e aggiorna';
-    $('update').title = `Opalcast ${version} è pronto`;
-    $('update').onclick = restart;
-    toast(`Opalcast ${version} è pronto${s.autoUpdate ? ': si installa quando chiudi' : ''}`);
+    $('update').textContent = `Aggiorna alla ${version}`;
+    $('update').title = 'Opalcast si riavvia e si aggiorna';
+    toast(`È disponibile Opalcast ${version}`);
     if (box.open) draw();
   }
+  // Se il download fallisce si riprova al prossimo controllo o con il pulsante.
+  if (version && s.autoUpdate) download().catch(() => {});
   return version;
 }
 
 const ago = ms => ms ? new Date(ms).toLocaleString('it', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'mai';
 
+const day = ms => ms ? new Date(ms).toLocaleDateString('it', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const COLUMNS = { name: 'Nome', count: 'Canali', updated: 'Aggiornata', added: 'Aggiunta' };
+function listTable() {
+  const sort = prefs.listSort, rows = [...lists.all];
+  if (sort) rows.sort((a, b) => sort.dir * (sort.by === 'name' ? a.name.localeCompare(b.name, 'it') : a[sort.by] - b[sort.by]));
+  const head = Object.entries(COLUMNS).map(([by, text]) => h('th', { scope: 'col', 'aria-sort': sort?.by === by ? sort.dir > 0 ? 'ascending' : 'descending' : null }, h('button', { title: `Ordina per ${text.toLowerCase()}`, onclick: () => {
+    // I nomi partono dalla A, numeri e date dal più alto.
+    prefs.listSort = { by, dir: sort?.by === by ? -sort.dir : by === 'name' ? 1 : -1 };
+    save(); draw();
+  } }, text, icon('up'))));
+  return h('table', {}, h('colgroup', {}, h('col'), ...['72px', '118px', '104px', '122px'].map(width => h('col', { style: `width:${width}` }))),
+    h('thead', {}, h('tr', {}, head, h('th', { scope: 'col', ariaLabel: 'Azioni' }))),
+    h('tbody', {}, rows.map(l => {
+      const again = h('button', { className: 'icon', ariaLabel: `Aggiorna ${l.name}`, title: 'Aggiorna', onclick: async () => {
+        again.disabled = true;
+        try { await act('refresh_list', { id: l.id }); toast(`${l.name}: aggiornata`); } catch (e) { toast(`${l.name}: ${e}`); again.disabled = false; }
+      } }, icon('again'));
+      return h('tr', { className: l.enabled ? '' : 'off' }, h('td', { title: `${l.name}\n${l.source}` }, l.name), h('td', {}, l.count.toLocaleString('it')), h('td', {}, ago(l.updated)), h('td', {}, day(l.added)),
+        h('td', {}, h('div', { className: 'acts' }, again,
+          sure('', () => act('remove_list', { id: l.id }).catch(toast), h('button', { className: 'icon', ariaLabel: `Rimuovi ${l.name}`, title: 'Rimuovi' }, icon('x'))),
+          h('input', { type: 'checkbox', className: 'sw', role: 'switch', ariaLabel: `Mostra ${l.name}`, checked: l.enabled, onchange: e => act('enable_list', { id: l.id, enabled: e.target.checked }).catch(toast) }))));
+    })));
+}
+
+/** Più link incollati insieme diventano più liste. */
+async function addAll(found) {
+  toast(`Aggiungo ${found.length} liste…`);
+  const bad = [];
+  // Una alla volta: l'ordine decide quale fonte viene prima.
+  for (const l of found) await invoke('add_list', l).catch(e => bad.push(`${l.name || l.url}: ${e}`));
+  setLists((await invoke('boot')).lists);
+  toast(`${found.length - bad.length} liste aggiunte su ${found.length}`);
+  if (bad.length) toast(bad.length > 2 ? `${bad.slice(0, 2).join(' · ')} e altre ${bad.length - 2}` : bad.join(' · '));
+}
+
 const panes = {
   Liste() {
-    const url = h('input', { className: 'field', placeholder: 'Link della lista (https://…)', ariaLabel: 'Link della lista', spellcheck: false });
+    const url = h('input', { className: 'field', placeholder: 'Link della lista (https://…), anche più di uno', ariaLabel: 'Link della lista', spellcheck: false, onpaste: e => {
+      const found = parseLinks(e.clipboardData.getData('text'));
+      if (found.length < 2 && !found[0]?.name) return;
+      e.preventDefault();
+      if (found.length > 1) return void addAll(found);
+      url.value = found[0].url; name.value = found[0].name;
+    } });
     const name = h('input', { className: 'field', placeholder: 'Nome (facoltativo)', ariaLabel: 'Nome della lista', maxLength: 40 });
     const run = async (btn, cmd, args) => {
       btn.disabled = true;
@@ -68,20 +120,12 @@ const panes = {
     };
     const go = button('Aggiungi', () => run(go, 'add_list', { url: url.value, name: name.value }), 'main');
     const file = button('Da file…', () => run(file, 'add_file', { name: name.value }));
-    url.onkeydown = name.onkeydown = e => e.key === 'Enter' && go.click();
+    // Con le graffe: un gestore che restituisce false blocca il tasto.
+    url.onkeydown = name.onkeydown = e => { if (e.key === 'Enter') go.click(); };
     return [
-      h('div', { className: 'add' }, url, name, go, file),
-      ...lists.all.map(l => {
-        const again = button('Aggiorna', async () => {
-          again.disabled = true;
-          try { await act('refresh_list', { id: l.id }); toast(`${l.name}: aggiornata`); } catch (e) { toast(`${l.name}: ${e}`); again.disabled = false; }
-        });
-        return opt(l.name, `${l.count.toLocaleString('it')} canali · aggiornata ${ago(l.updated)}`, again,
-          sure('Rimuovi', () => act('remove_list', { id: l.id }).catch(toast)),
-          h('input', { type: 'checkbox', className: 'sw', role: 'switch', ariaLabel: `Mostra ${l.name}`, checked: l.enabled, onchange: e => act('enable_list', { id: l.id, enabled: e.target.checked }).catch(toast) }));
-      }),
-      !lists.all.length && h('p', { className: 'note' }, 'Nessuna lista. Aggiungi un link o un file .m3u.'),
       sw('autoRefresh', "Aggiorna le liste all'avvio", 'Gli indirizzi dei canali cambiano spesso.'),
+      h('div', { className: 'add' }, url, name, go, file),
+      lists.all.length ? listTable() : h('p', { className: 'note' }, 'Nessuna lista. Aggiungi un link o un file .m3u.'),
     ];
   },
   Riproduzione: () => [
@@ -92,9 +136,10 @@ const panes = {
     opt('VLC', boot.vlc ? 'Trovato: puoi aprirci i canali che qui non funzionano.' : 'Non trovato: serve per i canali con formati più vecchi.', !boot.vlc && button('Scarica', () => invoke('open_link', { what: 'vlc' }))),
   ],
   Aspetto() {
-    const range = h('input', { type: 'range', min: 20, max: 100, value: s.glass, ariaLabel: 'Intensità del vetro', style: `--v:${(s.glass - 20) / .8}%`, oninput: e => { change('glass', +e.target.value); e.target.style.setProperty('--v', `${(s.glass - 20) / .8}%`); } });
+    const range = h('input', { type: 'range', min: 20, max: 100, value: s.glass, ariaLabel: 'Intensità del vetro', style: `--v:${(s.glass - 20) / .8}%`, oninput: e => { change('glass', +e.target.value); percent.value = `${s.glass}%`; e.target.style.setProperty('--v', `${(s.glass - 20) / .8}%`); } });
+    const percent = h('output', {}, `${s.glass}%`);
     return [
-      opt('Intensità del vetro', 'A sinistra più trasparente, a destra più leggibile.', range),
+      opt('Intensità del vetro', 'A sinistra più trasparente, a destra più leggibile.', range, percent),
       opt('Colore', '', h('div', { className: 'seg', role: 'group', ariaLabel: 'Colore' }, Object.entries({ lavanda: '#CFC4FF', rosa: '#F7B9D2', azzurro: '#B5DAFF', menta: '#B4EBCF' }).map(([name, c]) => h('button', { className: 'sample' + (s.accent === name ? ' on' : ''), style: `background:${c}`, ariaLabel: name, title: name, ariaPressed: s.accent === name, onclick: () => { change('accent', name); draw(); } })))),
       sw('motion', 'Animazioni', 'Seguono comunque la preferenza di Windows.'),
       sw('onTop', 'Sempre in primo piano', 'Tiene Opalcast sopra le altre finestre.'),
@@ -104,7 +149,7 @@ const panes = {
     opt('Il tuo nome', "Lo vede l'altra persona nella stanza.", h('input', { className: 'field', value: s.name, placeholder: 'Ospite', ariaLabel: 'Il tuo nome', maxLength: 24, onchange: e => change('name', e.target.value.trim()) })),
     h('p', { style: 'margin-top:12px' }, h('small', {}, "Il collegamento è diretto e cifrato. Passano solo comandi, posizione e indirizzo del canale: ognuno riceve il video dalla propria connessione.")),
   ],
-  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Riempi la finestra': 'T', 'Esci da schermo intero o finestra piena': 'Esc', 'Mostra o nascondi il menù': 'L', Muto: 'M', 'Torna in diretta': 'D', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
+  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Mini player': 'P', 'Riempi la finestra': 'T', 'Esci da schermo intero o finestra piena': 'Esc', 'Mostra o nascondi il menù': 'L', Muto: 'M', 'Torna in diretta': 'D', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
   Dati: () => [
     opt('Recenti', `${prefs.recents.length} canali`, sure('Svuota', () => { prefs.recents = []; save(); lists.onchange(); draw(); })),
     opt('Preferiti', `${prefs.favorites.length} canali`, sure('Svuota', () => { prefs.favorites = []; save(); lists.onchange(); draw(); })),
@@ -119,8 +164,8 @@ const panes = {
     });
     return [
       opt('Opalcast', `Versione ${boot.version}`, button('Pagina del progetto', () => invoke('open_link', { what: 'repo' }).catch(toast))),
-      sw('autoUpdate', 'Aggiornamenti automatici', 'Opalcast li cerca su GitHub, li scarica e li installa quando lo chiudi.'),
-      opt('Aggiornamento', ready ? `La versione ${ready} è pronta.` : '', ready ? button('Riavvia e aggiorna', restart, 'main') : check),
+      sw('autoUpdate', 'Aggiornamenti automatici', 'Opalcast li scarica da GitHub e li installa quando lo chiudi. Se li spegni ti avvisa soltanto.'),
+      opt('Aggiornamento', found ? `È disponibile la versione ${found}.` : '', found ? button('Aggiorna ora', update, 'main') : check),
       h('p', { style: 'margin-top:12px' }, h('small', {}, 'Opalcast riproduce le liste che aggiungi e non contiene canali. Usa solo trasmissioni autorizzate. Video: hls.js e mpegts.js (Apache 2.0). Stanza: iroh (MIT/Apache 2.0).')),
     ];
   },
@@ -137,5 +182,6 @@ export function openSettings(name = tab) {
   draw();
   if (!box.open) box.showModal();
 }
-box.onclick = e => e.target === box && box.close();
+// Con le graffe: restituire false annullerebbe i clic sugli interruttori.
+box.onclick = e => { if (e.target === box) box.close(); };
 $('open-settings').onclick = () => openSettings();
