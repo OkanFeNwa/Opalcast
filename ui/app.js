@@ -55,10 +55,12 @@ lists.onguide = async () => { await loadGuide(true, true); showAir(); return cha
 $('guide').onbeforetoggle = e => e.newState === 'open' && $('guide').replaceChildren(h('h2', {}, `Programmi di ${label(player.channel).name}`), ...programs([player.channel, ...sources.get(keyOf(player.channel)) ?? []]).map(s => h('div', { className: s.start <= Date.now() ? 'show on' : 'show' }, h('time', {}, hour(s.start)), h('span', {}, s.title))));
 
 // ---- Menù ----
+/** Vero mentre il menù si ridisegna da solo: le righe non rifanno l'entrata. */
+let calm = false;
 function row(ch, i) {
   const { name, tag } = label(ch);
   const on = isCurrent(ch);
-  const el = h('button', { className: 'ch' + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : '') + (isDead(ch) ? ' dead' : ''), onclick: () => choose(ch) }, logo(ch), h('span', {}, name, h('small')), tag && h('em', {}, tag), on && eq(),
+  const el = h('button', { className: 'ch' + (calm ? ' calm' : '') + (on ? ' on' : '') + (isFavorite(ch) ? ' fav' : '') + (isDead(ch) ? ' dead' : ''), onclick: () => choose(ch) }, logo(ch), h('span', {}, name, h('small')), tag && h('em', {}, tag), on && eq(),
     // Da tastiera la stessa azione è nel menù contestuale.
     h('i', { className: 'star', ariaHidden: 'true', title: 'Preferito', onclick: e => { e.stopPropagation(); favorite(ch); } }, icon('star')));
   el.channel = ch;
@@ -126,7 +128,9 @@ function regroup() {
   if (groups.size === 1) opened.add([...groups.keys()][0]);
   if (dead.length) groups.set(DEAD, dead);
   const top = menu.scrollTop;
+  calm = true;
   draw();
+  calm = false;
   menu.scrollTop = top;
 }
 
@@ -141,7 +145,10 @@ async function reload() {
   if (groups.size === 1) opened.add([...groups.keys()][0]);
   const on = lists.all.filter(l => l.enabled).length;
   $('summary').replaceChildren(`${channels.length.toLocaleString('it')} canali`, h('br'), h('small', {}, on === 1 ? '1 lista attiva' : `${on} liste attive`));
-  if (!player.channel) cover('empty'); else sourceButton();
+  // Il messaggio iniziale cambia solo tra nessun canale e qualcuno.
+  const start = `${channels.length > 0} ${lists.all.length > 0}`;
+  if (player.channel) sourceButton();
+  else if (screen.dataset.state !== 'empty' || $('cover').dataset.start !== start) { $('cover').dataset.start = start; cover('empty'); }
   guideSoon();
 }
 lists.onchange = () => reload().catch(toast);

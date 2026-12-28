@@ -39,6 +39,7 @@ small{color:var(--dim)}
 .group[aria-expanded=true] svg{transform:rotate(180deg)}
 .group small{margin-left:auto;font-weight:400}
 .ch{display:flex;width:100%;height:40px;align-items:center;gap:10px;padding:0 8px;border-radius:6px;text-align:left;transition:background .15s;animation:rise .28s var(--ease) backwards;animation-delay:calc(var(--i,0)*18ms)}
+.ch.calm{animation:none}
 .ch.on{background:color-mix(in srgb,var(--acc) 18%,transparent)}
 .ch span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch span small{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--dim);font-size:11px;line-height:13px}
@@ -199,9 +200,9 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.15)}
 .write{display:flex;gap:6px;align-items:center}
 .write .field{flex:1;min-width:0}
 #reactions{position:absolute;inset:0 0 90px;overflow:hidden;pointer-events:none;z-index:2}
-#reactions b{position:absolute;bottom:0;font-size:40px;display:grid;justify-items:center;animation:float 3.2s ease-out forwards}
+#reactions b{position:absolute;bottom:0;font-size:40px;display:grid;justify-items:center;animation:fly 3.2s ease-out forwards}
 #reactions small{font-size:12px;font-weight:600;color:#fff;text-shadow:0 1px 4px #000}
-@keyframes float{0%{transform:translateY(20px) scale(.5);opacity:0}12%{transform:none;opacity:1}70%{opacity:1}100%{transform:translateY(-240px);opacity:0}}
+@keyframes fly{0%{transform:translateY(20px) scale(.5);opacity:0}12%{transform:none;opacity:1}70%{opacity:1}100%{transform:translateY(-240px);opacity:0}}
 .who small{margin-left:auto}
 .field{all:unset;box-sizing:border-box;width:100%;height:34px;padding:0 11px;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.25);user-select:text;cursor:text;transition:border-color .2s}
 .field:focus{border-color:var(--edge)}
@@ -245,6 +246,10 @@ td:not(:first-child){color:var(--dim);font-size:13px;font-variant-numeric:tabula
 td .name{width:100%;font:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:6px;padding:4px 6px;margin-left:-7px;text-overflow:ellipsis}
 td .name:hover{border-color:var(--line)}
 td .name:focus{border-color:var(--acc);background:rgba(0,0,0,.3);outline:none}
+tr.gone{animation:gone .2s ease-in forwards}
+tr.up{animation:up .28s var(--ease)}
+@keyframes gone{to{opacity:0;transform:translateX(-28px)}}
+@keyframes up{from{transform:translateY(var(--h))}}
 tr.off td:first-child{opacity:.5}
 td:last-child{overflow:visible;padding:0}
 .acts{display:flex;align-items:center;justify-content:flex-end;gap:4px;position:relative}

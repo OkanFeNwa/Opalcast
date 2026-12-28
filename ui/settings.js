@@ -21,7 +21,9 @@ const change = (key, value) => { s[key] = value; save(); applySettings(); if (ke
 export function setLists(all) {
   lists.all = all;
   lists.onchange();
-  if (box.open) draw();
+  if (!box.open) return;
+  // Nella pagina delle liste si rifà solo la tabella: il resto, anche un link a metà, resta com'è.
+  if (tab === 'Liste') drawLists(); else draw();
 }
 const act = (cmd, args) => invoke(cmd, args).then(all => { if (all) setLists(all); return all; });
 
@@ -72,13 +74,37 @@ const ago = ms => ms ? new Date(ms).toLocaleString('it', { day: 'numeric', month
 
 const day = ms => ms ? new Date(ms).toLocaleDateString('it', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const COLUMNS = { name: 'Nome', count: 'Canali', updated: 'Aggiornata', added: 'Aggiunta' };
+/** Resta lo stesso elemento, così aggiornarlo non ripete l'animazione della pagina. */
+const table = h('div');
+const drawLists = () => table.replaceChildren(lists.all.length ? listTable() : h('p', { className: 'note' }, 'Nessuna lista. Aggiungi un link o un file .m3u.'));
+
+/** Toglie solo la riga della lista: lei esce di lato, quelle sotto salgono. */
+async function removeList(id, row) {
+  await invoke('remove_list', { id });
+  row.inert = true;
+  row.classList.add('gone');
+  // Con le animazioni spente non ce n'è nessuna da aspettare.
+  await Promise.allSettled(row.getAnimations().map(a => a.finished));
+  lists.all = lists.all.filter(l => l.id !== id);
+  const below = [...row.parentNode?.children ?? []].slice(row.rowIndex), height = row.offsetHeight;
+  row.remove();
+  for (const r of below) {
+    r.classList.remove('up');
+    r.style.setProperty('--h', `${height}px`);
+    r.offsetWidth;
+    r.classList.add('up');
+  }
+  lists.onchange();
+  if (!lists.all.length) drawLists();
+}
+
 function listTable() {
   const sort = prefs.listSort, rows = [...lists.all];
   if (sort) rows.sort((a, b) => sort.dir * (sort.by === 'name' ? a.name.localeCompare(b.name, 'it') : a[sort.by] - b[sort.by]));
   const head = Object.entries(COLUMNS).map(([by, text]) => h('th', { scope: 'col', 'aria-sort': sort?.by === by ? sort.dir > 0 ? 'ascending' : 'descending' : null }, h('button', { title: `Ordina per ${text.toLowerCase()}`, onclick: () => {
     // I nomi partono dalla A, numeri e date dal più alto.
     prefs.listSort = { by, dir: sort?.by === by ? -sort.dir : by === 'name' ? 1 : -1 };
-    save(); draw();
+    save(); drawLists();
   } }, text, icon('up'))));
   return h('table', {}, h('colgroup', {}, h('col'), ...['72px', '118px', '104px', '156px'].map(width => h('col', { style: `width:${width}` }))),
     h('thead', {}, h('tr', {}, head, h('th', { scope: 'col', ariaLabel: 'Azioni' }))),
@@ -94,10 +120,11 @@ function listTable() {
           // Esc annulla la modifica senza chiudere le impostazioni.
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); name.value = l.name; name.blur(); }
         } });
-      return h('tr', { className: l.enabled ? '' : 'off' }, h('td', { title: `${l.name}\n${l.source}` }, name), h('td', {}, l.count.toLocaleString('it')), h('td', {}, ago(l.updated)), h('td', {}, day(l.added)),
+      const line = h('tr', { className: l.enabled ? '' : 'off' }, h('td', { title: `${l.name}\n${l.source}` }, name), h('td', {}, l.count.toLocaleString('it')), h('td', {}, ago(l.updated)), h('td', {}, day(l.added)),
         h('td', {}, h('div', { className: 'acts' }, h('button', { className: 'icon', ariaLabel: `Rinomina ${l.name}`, title: 'Rinomina', onclick: () => name.select() }, icon('pen')), again,
-          sure('', () => act('remove_list', { id: l.id }).catch(toast), h('button', { className: 'icon', ariaLabel: `Rimuovi ${l.name}`, title: 'Rimuovi' }, icon('x'))),
+          sure('', () => removeList(l.id, line).catch(toast), h('button', { className: 'icon', ariaLabel: `Rimuovi ${l.name}`, title: 'Rimuovi' }, icon('x'))),
           h('input', { type: 'checkbox', className: 'sw', role: 'switch', ariaLabel: `Mostra ${l.name}`, checked: l.enabled, onchange: e => act('enable_list', { id: l.id, enabled: e.target.checked }).catch(toast) }))));
+      return line;
     })));
 }
 
@@ -137,7 +164,7 @@ const panes = {
     const run = async (btn, cmd, args) => {
       btn.disabled = true;
       const before = lists.all.length;
-      try { if (await act(cmd, args)) toast(lists.all.length > before ? 'Lista aggiunta' : "Questa lista c'era già: ora ha il nome che hai scritto"); } catch (e) { toast(e); }
+      try { if (await act(cmd, args)) url.value = name.value = '', toast(lists.all.length > before ? 'Lista aggiunta' : "Questa lista c'era già: ora ha il nome che hai scritto"); } catch (e) { toast(e); }
       btn.disabled = false;
     };
     const go = button('Aggiungi', () => run(go, 'add_list', { url: url.value, name: name.value }), 'main');
@@ -147,12 +174,13 @@ const panes = {
       try { toast(`Guida TV: programma in onda per ${(await lists.onguide()).toLocaleString('it')} canali`); } catch (e) { toast(e); }
       again.disabled = false; again.textContent = 'Aggiorna';
     });
+    drawLists();
     // Con le graffe: un gestore che restituisce false blocca il tasto.
     url.onkeydown = name.onkeydown = e => { if (e.key === 'Enter') go.click(); };
     return [
       sw('autoRefresh', "Aggiorna le liste all'avvio", 'Gli indirizzi dei canali cambiano spesso.'),
       h('div', { className: 'add' }, url, name, go, file),
-      lists.all.length ? listTable() : h('p', { className: 'note' }, 'Nessuna lista. Aggiungi un link o un file .m3u.'),
+      table,
       opt('Guida TV', 'Quasi tutte le liste indicano la propria. Qui puoi aggiungerne una (XMLTV).', h('input', { className: 'field', value: s.epg, placeholder: 'https://… (facoltativo)', ariaLabel: 'Link della guida TV', spellcheck: false, onchange: e => change('epg', e.target.value.trim()) }), again),
     ];
   },
