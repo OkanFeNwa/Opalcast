@@ -54,7 +54,9 @@ export async function open(channel, playing = true) {
 
 function openHls(url) {
   const [sync, length] = BUFFER[prefs.settings.buffer] ?? BUFFER.normal;
-  const hls = engine = new Hls({ liveSyncDurationCount: sync, maxBufferLength: length, backBufferLength: 60, enableCEA708Captions: prefs.settings.subs, enableWebVTT: prefs.settings.subs, enableIMSC1: prefs.settings.subs });
+  const hls = engine = new Hls({ liveSyncDurationCount: sync, maxBufferLength: length, backBufferLength: 60, enableCEA708Captions: prefs.settings.subs, enableWebVTT: prefs.settings.subs, enableIMSC1: prefs.settings.subs,
+    // Una playlist può nascondere indirizzi che il proxy non riconosce: da qui si esce solo verso il proxy.
+    xhrSetup: (_, target) => { if (!target.startsWith(`${url.split('?')[0]}?`)) throw new Error('Indirizzo non consentito'); } });
   let recovered = false;
   hls.on(Hls.Events.MANIFEST_PARSED, limitQuality);
   hls.on(Hls.Events.ERROR, (_, e) => {
