@@ -10,6 +10,8 @@ use tokio::{fs::File, io::{AsyncReadExt, AsyncSeekExt}, sync::watch, time::{Inst
 
 /// Un indirizzo che non esiste: le copie vecchie lo rifiutano senza danni. Non contiene mai il percorso.
 const HOST: &str = "https://file.opalcast.invalid/";
+/// Solo video: un documento trascinato per sbaglio nella finestra non deve finire nella stanza.
+pub const VIDEO: [&str; 7] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "ts"];
 const CHUNK: usize = 128 << 10;
 /// Per quanto si riprova quando il collegamento cade a metà.
 const RETRY_FOR: Duration = Duration::from_secs(60);
@@ -120,7 +122,8 @@ impl Files {
 
     /// Prepara un file da guardare. Se ne tiene uno solo.
     pub fn pick(&self, path: PathBuf) -> Result<Channel, String> {
-        if !path.is_file() { return Err("Questo non è un file".into()) }
+        let video = path.extension().is_some_and(|e| VIDEO.iter().any(|v| e.eq_ignore_ascii_case(v)));
+        if !video || !path.is_file() { return Err("Questo non è un video: scegli un file MP4, WebM o MKV".into()) }
         let url = format!("{HOST}{}", data_encoding::HEXLOWER.encode(&rand::random::<[u8; 16]>()));
         let name = path.file_stem().unwrap_or_default().to_string_lossy().chars().take(120).collect();
         *self.own() = Some(Own { url: url.clone(), path, offered: false });
@@ -131,9 +134,9 @@ impl Files {
         self.own().as_ref().filter(|o| o.url == url).map(|o| o.path.clone())
     }
 
-    /// L'utente mette questo canale nella stanza.
+    /// L'utente mette questo canale nella stanza: se è altro, il file di prima non è più offerto.
     pub fn offer(&self, url: &str) {
-        if let Some(o) = self.own().as_mut().filter(|o| o.url == url) { o.offered = true; }
+        if let Some(o) = self.own().as_mut() { o.offered = o.url == url; }
     }
 
     /// Che cosa guarda la stanza e da chi arriva, se non è mio. Va chiamato prima di avvisare l'interfaccia, che lo chiede subito.
@@ -280,13 +283,18 @@ mod tests {
 
     #[tokio::test]
     async fn serves_the_chosen_file_only() {
-        let path = std::env::temp_dir().join(format!("opalcast-{}.bin", rand::random::<u64>()));
+        let path = std::env::temp_dir().join(format!("opalcast-{}.mp4", rand::random::<u64>()));
         let data: Vec<u8> = (0..300_000u32).map(|i| i as u8).collect();
         std::fs::write(&path, &data).unwrap();
         let files = Files::new();
         let proxy = crate::proxy::Proxy::start(files.clone()).await.unwrap();
         let (old, new) = (files.pick(path.clone()).unwrap(), files.pick(path.clone()).unwrap());
-        assert!(!new.url.contains("Temp") && files.pick(std::env::temp_dir()).is_err());
+        assert!(!new.url.contains("Temp") && files.pick(std::env::temp_dir()).is_err() && files.pick("C:/Windows/win.ini".into()).is_err());
+        let offered = || files.own().as_ref().unwrap().offered;
+        files.offer(&new.url);
+        assert!(offered());
+        files.offer("https://example.com/altro");
+        assert!(!offered());
         let get = |url: String, range: &'static str| { let base = proxy.files.clone(); async move {
             let mut at = reqwest::Url::parse(&base).unwrap();
             at.query_pairs_mut().append_pair("u", &url);

@@ -155,7 +155,7 @@ pub async fn join(invite: &str, name: String, files: Files, emit: Emit) -> Resul
 
 /// I pezzi di file in attesa non devono riempire lo spazio dei comandi, che hanno pochi secondi per partire.
 fn transport() -> QuicTransportConfig {
-    QuicTransportConfig::builder().send_window(256 << 20).build()
+    QuicTransportConfig::builder().send_window(64 << 20).max_concurrent_bidi_streams(32u32.into()).build()
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -656,7 +656,7 @@ mod tests {
         let ((emit_a, mut a), (emit_b, mut b), (emit_c, mut c)) = (listener(), listener(), listener());
         let (fa, fb, fc) = (Files::new(), Files::new(), Files::new());
         let data: Vec<u8> = (0..5_000_000u32).map(|i| (i / 7) as u8).collect();
-        let path = std::env::temp_dir().join(format!("opalcast-{}.bin", rand::random::<u64>()));
+        let path = std::env::temp_dir().join(format!("opalcast-{}.mp4", rand::random::<u64>()));
         std::fs::write(&path, &data).unwrap();
         let (host, invite) = create("Anna".into(), None, true, fa.clone(), emit_a).await.unwrap();
         let bea = join(&invite, "Bea".into(), fb.clone(), emit_b).await.unwrap();
@@ -698,7 +698,7 @@ mod tests {
         let ((emit_a, mut a), (emit_c, mut c)) = (listener(), listener());
         let (fb, fc) = (Files::new(), Files::new());
         let data: Vec<u8> = (0..3_000_000u32).map(|i| (i / 5) as u8).collect();
-        let path = std::env::temp_dir().join(format!("opalcast-{}.bin", rand::random::<u64>()));
+        let path = std::env::temp_dir().join(format!("opalcast-{}.mp4", rand::random::<u64>()));
         std::fs::write(&path, &data).unwrap();
         let (_host, invite) = create("Anna".into(), None, true, Files::new(), emit_a).await.unwrap();
         let _carlo = join(&invite, "Carlo".into(), fc.clone(), emit_c).await.unwrap();

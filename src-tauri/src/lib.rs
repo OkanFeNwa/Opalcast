@@ -263,7 +263,7 @@ async fn probe(app: State<'_, App>, source: Source, peer: bool) -> Res<&'static 
 #[tauri::command]
 async fn open_file(handle: AppHandle, app: State<'_, App>) -> Res<Option<Channel>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    handle.dialog().file().add_filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "avi", "ts"]).pick_file(move |f| drop(tx.send(f)));
+    handle.dialog().file().add_filter("Video", &files::VIDEO).pick_file(move |f| drop(tx.send(f)));
     let Ok(Some(file)) = rx.await else { return Ok(None) };
     app.files.pick(file.into_path().map_err(|e| e.to_string())?).map(Some)
 }
