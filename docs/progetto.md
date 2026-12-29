@@ -25,12 +25,14 @@ Guida TV, registrazione, login Xtream. L'app non contiene canali. Android viene 
 - `src-tauri/src/store.rs`: salvataggi (scrittura atomica).
 - `src-tauri/src/proxy.rs`: server su `127.0.0.1` con porta casuale e token; aggira CORS, applica User-Agent e Referer, riscrive le playlist HLS.
 - `src-tauri/src/room.rs`: stanza su iroh. Chi crea la stanza ordina i comandi; l'ospite si allinea alla sua posizione.
+- `src-tauri/src/files.rs`: file del computer, letti dal disco o chiesti a pezzi sul collegamento della stanza. Chi ospita fa da tramite per i file degli ospiti.
 - `src-tauri/src/update.rs`: aggiornamenti automatici (tauri-plugin-updater).
 - `ui/`: interfaccia statica, senza framework né passaggi di build.
 
 ## Regole di sicurezza
 - Liste e messaggi dell'altra persona sono dati non fidati: solo `http/https`, mai HTML.
 - I canali ricevuti dalla stanza non possono raggiungere indirizzi locali o privati, nemmeno tramite redirect, DNS, playlist o loghi: passano da un percorso separato del proxy, e in VLC non si aprono.
+- Un file del computer ha un indirizzo casuale; il percorso non esce mai dal programma, nemmeno verso l'interfaccia. Si può leggere solo se l'utente lo ha messo nella stanza e finché la stanza lo sta guardando.
 - L'invito contiene l'identità della stanza e un segreto casuale di 128 bit; una terza persona viene rifiutata.
 
 ## Aggiornamenti

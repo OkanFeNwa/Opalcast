@@ -383,7 +383,7 @@ mod tests {
         let Ok(spec) = std::env::var("OPALCAST_REC") else { return };
         let mut parts = spec.splitn(3, '|');
         let (secs, dir, urls) = (parts.next().unwrap().parse().unwrap(), parts.next().unwrap(), parts.next().unwrap());
-        let proxy = Proxy::start().await.unwrap();
+        let proxy = Proxy::start(crate::files::Files::new()).await.unwrap();
         futures_util::future::join_all(urls.split(' ').enumerate().map(|(i, u)| {
             let (proxy, src) = (proxy.clone(), Source { u: u.into(), a: String::new(), r: String::new() });
             async move {

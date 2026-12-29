@@ -206,7 +206,7 @@ const panes = {
     opt('Il tuo nome', "Lo vedono gli altri nella stanza.", h('input', { className: 'field', value: s.name, placeholder: 'Ospite', ariaLabel: 'Il tuo nome', maxLength: 24, onchange: e => change('name', e.target.value.trim()) })),
     h('p', { style: 'margin-top:12px' }, h('small', {}, "Il collegamento è diretto e cifrato. Passano solo comandi, messaggi, posizione e indirizzo del canale: ognuno riceve il video dalla propria connessione.")),
   ],
-  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Mini player': 'P', 'Riempi la finestra': 'T', 'Esci da schermo intero o finestra piena': 'Esc', 'Mostra o nascondi il menù': 'L', Muto: 'M', 'Torna in diretta': 'D', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', Registra: 'R', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
+  Scorciatoie: () => Object.entries({ 'Pausa o riprendi': 'Spazio', 'Schermo intero': 'F', 'Mini player': 'P', 'Riempi la finestra': 'T', 'Esci da schermo intero o finestra piena': 'Esc', 'Mostra o nascondi il menù': 'L', Muto: 'M', 'Torna in diretta': 'D', 'Avanti o indietro nel video': '← →', Volume: '↑ ↓', 'Canale precedente o successivo': 'Pag↑ Pag↓', 'Aggiungi ai preferiti': 'S', Registra: 'R', 'Guarda insieme': 'G', Cerca: 'Ctrl+F', Impostazioni: 'Ctrl+,' }).map(([what, key]) => opt(what, '', h('kbd', {}, key))),
   Dati() {
     const load = button('Importa…', async () => {
       load.disabled = true;

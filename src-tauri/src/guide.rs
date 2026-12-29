@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(out.iter().map(|(_, near)| *near).collect::<Vec<_>>(), [true, false, false, true]);
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/g.xml", server.local_addr().unwrap());
-        let proxy = Proxy::start().await.unwrap();
+        let proxy = Proxy::start(crate::files::Files::new()).await.unwrap();
         assert_eq!(proxy.bytes(&url, 99, true).await.unwrap_err(), "Indirizzo non consentito");
         assert!(tokio::time::timeout(std::time::Duration::from_millis(200), server.accept()).await.is_err());
     }
@@ -269,7 +269,7 @@ mod tests {
     #[ignore]
     async fn real_guides() {
         let Ok(files) = std::env::var("OPALCAST_GUIDE") else { return };
-        let proxy = Proxy::start().await.unwrap();
+        let proxy = Proxy::start(crate::files::Files::new()).await.unwrap();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
         for file in files.split(' ') {
             let text = fs::read_to_string(file).unwrap();

@@ -17,6 +17,7 @@ Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire dive
 - **Menù:** ricerca, preferiti e recenti. Con il tasto destro su un canale hai preferiti, fonti e VLC. Si può nascondere.
 - **Video:** a schermo intero, oppure a tutta finestra.
 - **Link:** incolla un video di YouTube o TikTok, oppure un canale o un video di Twitch, e guardalo anche in stanza.
+- **File del computer:** apri un video dal PC, o trascinalo nella finestra. In stanza basta che lo abbia uno solo: gli altri lo ricevono mentre lo guardano. Vanno bene di solito MP4, WebM e molti MKV; non AVI, TS e audio AC3 o DTS.
 - **Sfoglia e coda:** apri YouTube, Twitch o TikTok in una finestra di Opalcast e scegli un video da lì. Quelli in coda partono uno dopo l'altro. TikTok e i consigli di YouTube possono chiedere l'accesso al tuo account.
 - **Guida TV:** sotto ogni canale vedi cosa c'è in onda, e nella barra anche cosa viene dopo. Arriva dalle liste che la indicano, oppure da un link XMLTV.
 - **Registrazione:** salva un canale nella cartella Video, senza perdita di qualità e anche mentre ne guardi un altro. I canali protetti non si registrano.
@@ -32,7 +33,7 @@ Serve Windows 11, oppure Windows 10 aggiornato (dove il vetro può apparire dive
 ## Privacy
 - Liste e preferenze restano sul tuo PC.
 - All'avvio e ogni 6 ore Opalcast chiede a GitHub se c'è una versione nuova. Si disattiva in Impostazioni, Informazioni.
-- Nella stanza il collegamento è diretto e cifrato: chi ospita e gli ospiti possono vedere l'uno l'indirizzo IP dell'altro, e tutti ricevono l'indirizzo del canale, che nelle liste personali può contenere le credenziali. Se le due reti non riescono a parlarsi, i comandi cifrati passano dai server pubblici di [iroh](https://www.iroh.computer/). Il video non passa mai dalla stanza. Chi ha il codice può entrare e potrebbe anche fingersi chi ospita: mandalo solo a persone fidate.
+- Nella stanza il collegamento è diretto e cifrato: chi ospita e gli ospiti possono vedere l'uno l'indirizzo IP dell'altro, e tutti ricevono l'indirizzo del canale, che nelle liste personali può contenere le credenziali. Se le due reti non riescono a parlarsi, i comandi cifrati passano dai server pubblici di [iroh](https://www.iroh.computer/). I canali e i video dei siti non passano mai dalla stanza. Un file del computer sì: va cifrato dal PC di chi lo ha a chi ospita, e da lì agli altri; se le reti non si parlano passa anche lui dai server di iroh, probabilmente troppo lenti per un film. Gli altri vedono il nome del file, mai la cartella, e lo possono leggere solo finché è il video della stanza. Chi ha il codice può entrare e potrebbe anche fingersi chi ospita: mandalo solo a persone fidate.
 
 ## Contenuti
 Opalcast non contiene né distribuisce canali: riproduce le liste che aggiungi tu. Usa solo trasmissioni autorizzate.

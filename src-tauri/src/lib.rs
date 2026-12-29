@@ -1,4 +1,5 @@
 mod browse;
+mod files;
 #[cfg(windows)]
 mod glass;
 mod guide;
@@ -10,6 +11,7 @@ mod store;
 mod ts;
 mod update;
 
+use files::Files;
 use guide::{Entry, Guide};
 use m3u::Channel;
 use proxy::{Proxy, Source};
@@ -18,7 +20,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command, sync::{Arc, Mutex, MutexGuard}, time::SystemTime};
 use record::{Output, Recorder};
 use store::{List, Listed, Store};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, DragDropEvent, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -27,6 +29,7 @@ type Res<T> = Result<T, String>;
 struct App {
     store: Mutex<Store>,
     proxy: Proxy,
+    files: Files,
     room: tokio::sync::Mutex<Option<Room>>,
     guide: tokio::sync::Mutex<Guide>,
     /// Ferma la registrazione in corso.
@@ -46,6 +49,7 @@ fn boot(app: State<App>) -> Value {
     json!({
         "proxy": app.proxy.base,
         "peerProxy": app.proxy.peer_base,
+        "files": app.proxy.files,
         "embed": app.proxy.embed,
         "lists": store.data.lists,
         "prefs": store.data.prefs,
@@ -255,6 +259,20 @@ async fn probe(app: State<'_, App>, source: Source, peer: bool) -> Res<&'static 
     app.proxy.probe(source, peer).await
 }
 
+/// Fa scegliere un video dal computer. L'interfaccia riceve solo il nome e un indirizzo casuale, mai il percorso.
+#[tauri::command]
+async fn open_file(handle: AppHandle, app: State<'_, App>) -> Res<Option<Channel>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handle.dialog().file().add_filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "avi", "ts"]).pick_file(move |f| drop(tx.send(f)));
+    let Ok(Some(file)) = rx.await else { return Ok(None) };
+    app.files.pick(file.into_path().map_err(|e| e.to_string())?).map(Some)
+}
+
+#[tauri::command]
+async fn file_kind(app: State<'_, App>, url: String) -> Res<&'static str> {
+    app.files.kind(&url).await
+}
+
 #[tauri::command]
 async fn video_info(app: State<'_, App>, url: String) -> Res<(String, String)> {
     app.proxy.video(&url).await
@@ -266,7 +284,10 @@ fn vlc() -> Option<PathBuf> {
 }
 
 #[tauri::command(async)]
-fn open_vlc(channel: Channel, peer: bool) -> Res<()> {
+fn open_vlc(app: State<App>, channel: Channel, peer: bool) -> Res<()> {
+    if let Some(path) = app.files.path(&channel.url) {
+        return Command::new(vlc().ok_or("VLC non è installato")?).arg(path).spawn().map(drop).map_err(|e| format!("VLC non si è aperto: {e}"));
+    }
     // VLC segue redirect e playlist senza i nostri limiti: niente canali non fidati.
     if peer {
         return Err("Questo canale arriva dalla stanza: per aprirlo in VLC deve essere nelle tue liste".into());
@@ -303,7 +324,7 @@ fn emitter(handle: AppHandle) -> Arc<dyn Fn(room::Event) + Send + Sync> {
 async fn room_create(handle: AppHandle, app: State<'_, App>, name: String, channel: Option<Channel>, playing: bool) -> Res<String> {
     let mut slot = app.room.lock().await;
     *slot = None;
-    let (room, invite) = room::create(name, channel, playing, emitter(handle)).await?;
+    let (room, invite) = room::create(name, channel, playing, app.files.clone(), emitter(handle)).await?;
     *slot = Some(room);
     Ok(invite)
 }
@@ -312,7 +333,7 @@ async fn room_create(handle: AppHandle, app: State<'_, App>, name: String, chann
 async fn room_join(handle: AppHandle, app: State<'_, App>, name: String, invite: String) -> Res<()> {
     let mut slot = app.room.lock().await;
     *slot = None;
-    *slot = Some(room::join(&invite, name, emitter(handle)).await?);
+    *slot = Some(room::join(&invite, name, app.files.clone(), emitter(handle)).await?);
     Ok(())
 }
 
@@ -362,12 +383,14 @@ pub fn run() {
                 Some(dir) => (dir.clone(), dir.join("registrazioni")),
                 None => (app.path().app_data_dir()?, app.path().video_dir().or_else(|_| app.path().app_data_dir())?.join("Opalcast")),
             };
+            let files = Files::new();
             app.manage(App {
                 guide: tokio::sync::Mutex::new(Guide::load(&dir)),
                 recording: Default::default(),
                 records,
                 store: Mutex::new(Store::open(dir)?),
-                proxy: tauri::async_runtime::block_on(Proxy::start())?,
+                proxy: tauri::async_runtime::block_on(Proxy::start(files.clone()))?,
+                files,
                 room: Default::default(),
             });
             #[cfg(windows)]
@@ -378,7 +401,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, channels, save_prefs, add_list, add_file, refresh_list, rename_list, enable_list, remove_list,
-            probe, video_info, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report, room_say,
+            probe, open_file, file_kind, video_info, open_vlc, open_link, room_create, room_join, room_leave, room_action, room_report, room_say,
             export_data, import_data, guide, record_start, record_stop,
             browse::browse, browse::browse_hide,
             update::check_update, update::install_update
@@ -388,6 +411,12 @@ pub fn run() {
         .run(|app, event| match event {
             // Una finestra nascosta terrebbe aperto il programma.
             RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == "main" => browse::close(app),
+            // Un file trascinato nella finestra. Il percorso resta qui.
+            RunEvent::WindowEvent { label, event: WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }), .. } if label == "main" => {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = app.emit_to("main", "file", app.state::<App>().files.pick(path));
+                }
+            }
             RunEvent::Exit => {
                 let prefs = app.state::<App>().store().data.prefs.clone();
                 update::on_exit(app, &prefs);

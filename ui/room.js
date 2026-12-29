@@ -3,7 +3,7 @@ import { isEmoji, onlyEmoji, picker } from './picker.js';
 import { apply, follow, goLive, live, open, player, position, release } from './player.js';
 
 const panel = $('room'), button = $('room-toggle');
-export const room = { active: false, /** Vero se la stanza l'ho aperta io. */ get host() { return host; }, find: url => null, onend() {} };
+export const room = { active: false, /** Vero se la stanza l'ho aperta io. */ get host() { return host; }, find: url => null, onend() {}, /** Falso se chi ospita ha una versione che non sa passare i file. */ files: true };
 let host = false, invite = '', seq = 0, busy = false, error = '';
 /** Tutti i presenti e il mio numero. Chi ospita è lo 0. */
 let people = [], me = 0, canChat = true, unread = 0;
@@ -100,7 +100,7 @@ function title() {
 /** Le parti della stanza restano sempre gli stessi elementi: chi entra o esce non chiude le emoji né cancella un messaggio a metà. */
 const info = h('div', { className: 'info' }), old = h('p', {}, h('small', {}, 'Per la chat, chi ospita deve aggiornare Opalcast.'));
 const exit = h('button', { className: 'btn bad', onclick: () => leave() });
-const about = h('details', {}, h('summary', {}, 'Cosa viene condiviso'), h('p', {}, h('small', {}, "Pausa, cambio canale e link valgono per tutti. La posizione la decide chi ospita. L'indirizzo del canale va a tutti i presenti: se la tua lista è personale, può contenere le tue credenziali. Opalcast non salva né l'indirizzo né i messaggi: li dimentica quando la stanza si chiude.")));
+const about = h('details', {}, h('summary', {}, 'Cosa viene condiviso'), h('p', {}, h('small', {}, "Pausa, cambio canale e link valgono per tutti. La posizione la decide chi ospita. L'indirizzo del canale va a tutti i presenti: se la tua lista è personale, può contenere le tue credenziali. Se apri un file del computer, gli altri lo ricevono dal tuo PC mentre lo guardano: vedono il nome, non la cartella, e solo finché è il video della stanza. Opalcast non salva né l'indirizzo né i messaggi: li dimentica quando la stanza si chiude.")));
 
 function draw() {
   title();
@@ -141,7 +141,7 @@ export const myName = () => prefs.settings.name || 'Ospite';
 
 async function start(work, asHost) {
   if (busy) return;
-  busy = true; error = ''; host = asHost; seq = 0; people = []; me = 0; unread = 0; canChat = true;
+  busy = true; error = ''; host = asHost; seq = 0; people = []; me = 0; unread = 0; canChat = true; room.files = true;
   log.replaceChildren();
   draw();
   try {
@@ -178,7 +178,7 @@ window.__TAURI__.event.listen('room', ({ payload }) => room.active ? handle(payl
 function handle({ type, data }) {
   if (type === 'people') {
     const before = others(), known = people.length > 0;
-    me = data.me; people = data.people; canChat = data.chat;
+    me = data.me; people = data.people; canChat = data.chat; room.files = data.files;
     const now = others(), came = now.filter(p => !before.some(b => b.id === p.id)), gone = before.filter(p => !now.some(n => n.id === p.id));
     if (!people.length) { if (known) toast('Collegamento perso, riprovo…'); }
     else if (!known && !host) toast(`Sei con ${list(now.map(p => p.name))}`);

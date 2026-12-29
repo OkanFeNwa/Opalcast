@@ -1,8 +1,8 @@
 //! Stanza su iroh (connessioni dirette cifrate). Ognuno è collegato solo a chi la crea.
 //! Chi crea la stanza ordina i comandi; tutti applicano solo lo stato che lui diffonde.
-use crate::{m3u::{Channel, is_http}, proxy::is_public_url};
+use crate::{files::Files, m3u::{Channel, is_http}, proxy::is_public_url};
 use futures_util::future::{join_all, select_all};
-use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, RecvStream, SendStream, presets}};
+use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::{Instant, sleep, timeout}};
@@ -21,7 +21,8 @@ const RETRY_FOR: Duration = Duration::from_secs(90);
 /// Persone oltre a chi ha creato la stanza.
 const MAX_GUESTS: usize = 11;
 /// Le copie fino alla 0.1.7 valgono 0: chiudono il collegamento se ricevono un messaggio che non conoscono.
-const VERSION: u8 = 1;
+/// Dalla 2 si possono vedere insieme i file del computer.
+const VERSION: u8 = 2;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shared {
@@ -85,7 +86,7 @@ enum Msg {
 #[serde(tag = "type", content = "data", rename_all = "lowercase")]
 pub enum Event {
     /// Tutti i presenti. Vuoto se si è perso il collegamento con chi ospita.
-    People { me: u32, people: Vec<Person>, chat: bool },
+    People { me: u32, people: Vec<Person>, chat: bool, files: bool },
     Line(Line),
     State(Shared),
     Report(Report),
@@ -123,22 +124,23 @@ impl Drop for Room {
     }
 }
 
-pub async fn create(name: String, channel: Option<Channel>, playing: bool, emit: Emit) -> Result<(Room, String), String> {
+pub async fn create(name: String, channel: Option<Channel>, playing: bool, files: Files, emit: Emit) -> Result<(Room, String), String> {
     let code: String = rand::random::<[u8; CODE]>().iter().map(|b| LETTERS[*b as usize % 32] as char).collect();
     let (key, secret) = blocking({ let code = code.clone(); move || keys(&code) }).await?;
-    let ep = Endpoint::builder(presets::N0).secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await.map_err(offline)?;
+    let ep = Endpoint::builder(presets::N0).transport_config(transport()).secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await.map_err(offline)?;
     timeout(Duration::from_secs(15), ep.online()).await.map_err(offline)?;
     let invite = format!("{}-{}", &code[..CODE / 2], &code[CODE / 2..]);
     let (tx, rx) = mpsc::unbounded_channel();
     let state = Shared { seq: 1, channel: channel.map(own_channel).filter(fits), playing, by_host: true, by: 0 };
-    tokio::spawn(host(ep, secret, clean_name(&name), state, rx, emit));
+    if let Some(c) = &state.channel { files.offer(&c.url) }
+    tokio::spawn(host(ep, secret, clean_name(&name), state, rx, files, emit));
     Ok((Room { tx }, invite))
 }
 
-pub async fn join(invite: &str, name: String, emit: Emit) -> Result<Room, String> {
+pub async fn join(invite: &str, name: String, files: Files, emit: Emit) -> Result<Room, String> {
     let (id, secret) = blocking({ let invite = invite.to_string(); move || parse_invite(&invite) }).await??;
-    let ep = Endpoint::bind(presets::N0).await.map_err(offline)?;
-    let hello = Hello { id, secret, name: clean_name(&name) };
+    let ep = Endpoint::builder(presets::N0).transport_config(transport()).bind().await.map_err(offline)?;
+    let hello = Hello { id, secret, name: clean_name(&name), files };
     let link = match hello.connect(&ep).await {
         Ok(link) => link,
         Err(e) => {
@@ -149,6 +151,11 @@ pub async fn join(invite: &str, name: String, emit: Emit) -> Result<Room, String
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(guest(ep, hello, link, rx, emit));
     Ok(Room { tx })
+}
+
+/// I pezzi di file in attesa non devono riempire lo spazio dei comandi, che hanno pochi secondi per partire.
+fn transport() -> QuicTransportConfig {
+    QuicTransportConfig::builder().send_window(256 << 20).build()
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -239,7 +246,7 @@ fn clean_state(mut s: Shared) -> Option<Shared> {
     Some(s)
 }
 
-async fn send<T: Serialize>(out: &mut SendStream, msg: &T) -> Result<(), ()> {
+pub async fn send<T: Serialize>(out: &mut SendStream, msg: &T) -> Result<(), ()> {
     let body = serde_json::to_vec(msg).map_err(drop)?;
     if body.len() > MAX_MSG {
         return Err(());
@@ -249,7 +256,7 @@ async fn send<T: Serialize>(out: &mut SendStream, msg: &T) -> Result<(), ()> {
     timeout(Duration::from_secs(5), out.write_all(&frame)).await.map_err(drop)?.map_err(drop)
 }
 
-async fn recv<T: DeserializeOwned>(input: &mut RecvStream) -> Result<T, ()> {
+pub async fn recv<T: DeserializeOwned>(input: &mut RecvStream) -> Result<T, ()> {
     let mut len = [0; 4];
     input.read_exact(&mut len).await.map_err(drop)?;
     let len = u32::from_be_bytes(len) as usize;
@@ -275,6 +282,13 @@ struct Link {
     people: Vec<Person>,
     /// Messaggi ricevuti nell'intervallo in corso.
     said: (Instant, u8),
+}
+
+/// Le richieste di file tengono vivo il collegamento: va chiuso di proposito.
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.conn.close(0u32.into(), b"");
+    }
 }
 
 impl Link {
@@ -333,7 +347,7 @@ fn everyone(name: &str, links: &[Link]) -> Vec<Person> {
 async fn tell_people(name: &str, links: &mut Vec<Link>, emit: &Emit) {
     loop {
         let people = everyone(name, links);
-        emit(Event::People { me: 0, people: people.clone(), chat: true });
+        emit(Event::People { me: 0, people: people.clone(), chat: true, files: true });
         if !broadcast(links, &Msg::People(people)).await { return }
     }
 }
@@ -346,7 +360,7 @@ async fn goodbye(mut link: Link) {
     }
 }
 
-async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut cmds: mpsc::UnboundedReceiver<Cmd>, emit: Emit) {
+async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut cmds: mpsc::UnboundedReceiver<Cmd>, files: Files, emit: Emit) {
     let (door, mut arrivals) = mpsc::channel(4);
     tokio::spawn({
         let ep = ep.clone();
@@ -369,8 +383,9 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
     let mut links: Vec<Link> = Vec::new();
     let mut last_id = 0;
     let mut ping = tokio::time::interval(Duration::from_secs(3));
+    files.watching(state.channel.as_ref(), None);
     emit(Event::State(state.clone()));
-    emit(Event::People { me: 0, people: everyone(&name, &links), chat: true });
+    emit(Event::People { me: 0, people: everyone(&name, &links), chat: true, files: true });
     loop {
         let mut lost = false;
         let action = tokio::select! {
@@ -385,6 +400,7 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
                     None
                 }
                 Some(Cmd::Leave) | None => {
+                    files.clear();
                     join_all(links.into_iter().map(goodbye)).await;
                     return ep.close().await;
                 }
@@ -406,7 +422,11 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
                     let mut people = everyone(&name, &links);
                     people.push(new.person.clone());
                     let welcome = Msg::Welcome { name: name.clone(), state: state.clone(), v: VERSION, you: new.person.id, people };
-                    if send(&mut new.out, &welcome).await.is_ok() { links.push(new); }
+                    if send(&mut new.out, &welcome).await.is_ok() {
+                        files.returned(&new.conn);
+                        tokio::spawn(files.clone().answer(new.conn.clone(), true));
+                        links.push(new);
+                    }
                     lost = true;
                 }
                 None
@@ -428,6 +448,9 @@ async fn host(ep: Endpoint, secret: String, name: String, mut state: Shared, mut
         if let Some((action, by)) = action {
             let changed = match action {
                 Action::Channel(c) => (if by == 0 { Some(own_channel(c)).filter(fits) } else { clean_channel(c) }).map(|c| {
+                    // Se il file è di un ospite lo si chiede sempre a lui, anche quando dice un indirizzo mio.
+                    if by == 0 { files.offer(&c.url) }
+                    files.watching(Some(&c), links.iter().find(|l| by != 0 && l.person.id == by).map(|l| l.conn.clone()));
                     state.channel = Some(c);
                     state.playing = true;
                 }).is_some(),
@@ -448,6 +471,7 @@ struct Hello {
     id: EndpointId,
     secret: String,
     name: String,
+    files: Files,
 }
 
 impl Hello {
@@ -458,6 +482,7 @@ impl Hello {
             send(&mut out, &Msg::Hello { secret: self.secret.clone(), name: self.name.clone(), v: VERSION }).await.ok()?;
             Some(match recv(&mut input).await.ok()? {
                 Msg::Welcome { name, state, v, you, people } => {
+                    tokio::spawn(self.files.clone().answer(conn.clone(), false));
                     let mut link = Link::new(conn, out, input, &name, v);
                     link.state = state;
                     // Una versione vecchia ha un solo ospite: io.
@@ -475,30 +500,37 @@ impl Hello {
 
 async fn guest(ep: Endpoint, hello: Hello, first: Link, mut cmds: mpsc::UnboundedReceiver<Cmd>, emit: Emit) {
     let mut link = Some(first);
+    let files = hello.files.clone();
+    let show = |s: Shared, l: &Link| { files.watching(s.channel.as_ref(), Some(l.conn.clone())); emit(Event::State(s)) };
     loop {
         if let Some(l) = &link {
-            emit(Event::People { me: l.me, people: l.people.clone(), chat: l.v > 0 });
-            if let Some(s) = clean_state(l.state.clone()) { emit(Event::State(s)) }
+            emit(Event::People { me: l.me, people: l.people.clone(), chat: l.v > 0, files: l.v > 1 });
+            if let Some(s) = clean_state(l.state.clone()) { show(s, l) }
         }
-        let (me, new) = link.as_ref().map_or((0, false), |l| (l.me, l.v > 0));
+        let (me, new, shares) = link.as_ref().map_or((0, false, false), |l| (l.me, l.v > 0, l.v > 1));
         let mut ping = tokio::time::interval(Duration::from_secs(3));
         loop {
             let ok = tokio::select! {
                 cmd = cmds.recv() => match cmd {
-                    Some(Cmd::Action(a)) => tell(&mut link, Msg::Action(a)).await,
+                    Some(Cmd::Action(a)) => {
+                        if let Action::Channel(c) = &a { files.offer(&c.url) }
+                        tell(&mut link, Msg::Action(a)).await
+                    }
                     Some(Cmd::Line(l)) => !new || tell(&mut link, Msg::Line(l)).await,
                     Some(Cmd::Report(_)) => true,
                     Some(Cmd::Leave) | None => {
+                        files.clear();
                         if let Some(l) = link { goodbye(l).await }
                         return ep.close().await;
                     }
                 },
                 msg = next(&mut link) => match msg {
-                    Some(Msg::State(s)) => { if let Some(s) = clean_state(s) { emit(Event::State(s)) } true }
+                    Some(Msg::State(s)) => { if let (Some(s), Some(l)) = (clean_state(s), &link) { show(s, l) } true }
                     Some(Msg::Report(r)) => { emit(Event::Report(r)); true }
-                    Some(Msg::People(p)) => { emit(Event::People { me, people: clean_people(p), chat: true }); true }
+                    Some(Msg::People(p)) => { emit(Event::People { me, people: clean_people(p), chat: true, files: shares }); true }
                     Some(Msg::Line(l)) => { if let Some(l) = clean_line(l) { emit(Event::Line(l)) } true }
                     Some(Msg::Bye) => {
+                        files.clear();
                         ep.close().await;
                         return emit(Event::Closed("La stanza è stata chiusa".into()));
                     }
@@ -509,11 +541,12 @@ async fn guest(ep: Endpoint, hello: Hello, first: Link, mut cmds: mpsc::Unbounde
             };
             if !ok { break }
         }
-        emit(Event::People { me, people: vec![], chat: new });
+        emit(Event::People { me, people: vec![], chat: new, files: shares });
         link = None;
         let lost = Instant::now();
         while link.is_none() {
             if lost.elapsed() > RETRY_FOR {
+                files.clear();
                 ep.close().await;
                 return emit(Event::Closed("Collegamento perso".into()));
             }
@@ -526,6 +559,7 @@ async fn guest(ep: Endpoint, hello: Hello, first: Link, mut cmds: mpsc::Unbounde
                 tokio::select! {
                     found = &mut attempt => break found,
                     cmd = cmds.recv() => if matches!(cmd, Some(Cmd::Leave) | None) {
+                        files.clear();
                         ep.close().await;
                         return;
                     },
@@ -607,18 +641,99 @@ mod tests {
         assert_eq!(say("❤️", true).unwrap(), "❤️");
     }
 
+    async fn read(files: &Files, url: &str) -> Option<Vec<u8>> {
+        let proxy = crate::proxy::Proxy::start(files.clone()).await.unwrap();
+        let mut at = reqwest::Url::parse(&proxy.files).unwrap();
+        at.query_pairs_mut().append_pair("u", url);
+        let res = reqwest::get(at).await.unwrap();
+        if res.status().is_success() { Some(res.bytes().await.unwrap().to_vec()) } else { None }
+    }
+
+    /// Usa internet. Il file ce l'ha solo un ospite: gli altri lo leggono da lui, passando da chi ospita.
+    #[tokio::test]
+    #[ignore]
+    async fn one_file_is_enough_for_everyone() {
+        let ((emit_a, mut a), (emit_b, mut b), (emit_c, mut c)) = (listener(), listener(), listener());
+        let (fa, fb, fc) = (Files::new(), Files::new(), Files::new());
+        let data: Vec<u8> = (0..5_000_000u32).map(|i| (i / 7) as u8).collect();
+        let path = std::env::temp_dir().join(format!("opalcast-{}.bin", rand::random::<u64>()));
+        std::fs::write(&path, &data).unwrap();
+        let (host, invite) = create("Anna".into(), None, true, fa.clone(), emit_a).await.unwrap();
+        let bea = join(&invite, "Bea".into(), fb.clone(), emit_b).await.unwrap();
+        let carlo = join(&invite, "Carlo".into(), fc.clone(), emit_c).await.unwrap();
+        until(&mut a, |e| matches!(e, Event::People { people, .. } if people.len() == 3)).await;
+        let sees = |url: String| move |e: &Event| matches!(e, Event::State(s) if s.channel.as_ref().is_some_and(|c| c.url == url));
+
+        let film = fb.pick(path.clone()).unwrap();
+        assert!(read(&fc, &film.url).await.is_none(), "non ancora condiviso");
+        bea.action(Action::Channel(film.clone()));
+        for rx in [&mut a, &mut b, &mut c] { until(rx, sees(film.url.clone())).await; }
+        let (one, two) = tokio::join!(read(&fa, &film.url), read(&fc, &film.url));
+        assert!(one.unwrap() == data && two.unwrap() == data);
+
+        // Passati ad altro, il vecchio indirizzo non vale più nemmeno se un altro ospite lo richiede.
+        host.action(Action::Channel(ch("https://example.com/2")));
+        for rx in [&mut a, &mut b, &mut c] { until(rx, sees("https://example.com/2".into())).await; }
+        assert!(read(&fc, &film.url).await.is_none());
+        carlo.action(Action::Channel(film.clone()));
+        until(&mut b, sees(film.url.clone())).await;
+        let (one, two) = tokio::join!(read(&fa, &film.url), read(&fc, &film.url));
+        assert!(one.is_none() && two.is_none());
+
+        // Il file di chi ospita.
+        let film = fa.pick(path.clone()).unwrap();
+        host.action(Action::Channel(film.clone()));
+        until(&mut c, sees(film.url.clone())).await;
+        assert!(read(&fc, &film.url).await.unwrap() == data);
+        drop(host);
+        until(&mut c, |e| matches!(e, Event::Closed(_))).await;
+        assert!(read(&fc, &film.url).await.is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Usa internet. Chi ha il file perde il collegamento e rientra: gli altri continuano a leggerlo.
+    #[tokio::test]
+    #[ignore]
+    async fn the_owner_can_drop_and_come_back() {
+        let ((emit_a, mut a), (emit_c, mut c)) = (listener(), listener());
+        let (fb, fc) = (Files::new(), Files::new());
+        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i / 5) as u8).collect();
+        let path = std::env::temp_dir().join(format!("opalcast-{}.bin", rand::random::<u64>()));
+        std::fs::write(&path, &data).unwrap();
+        let (_host, invite) = create("Anna".into(), None, true, Files::new(), emit_a).await.unwrap();
+        let _carlo = join(&invite, "Carlo".into(), fc.clone(), emit_c).await.unwrap();
+        let (id, secret) = parse_invite(&invite).unwrap();
+        let bea = Hello { id, secret, name: "Bea".into(), files: fb.clone() };
+        let ep = Endpoint::builder(presets::N0).transport_config(transport()).bind().await.unwrap();
+        let mut link = bea.connect(&ep).await.unwrap();
+        let film = fb.pick(path.clone()).unwrap();
+        fb.offer(&film.url);
+        fb.watching(Some(&film), None);
+        send(&mut link.out, &Msg::Action(Action::Channel(film.clone()))).await.unwrap();
+        until(&mut c, |e| matches!(e, Event::State(s) if s.channel.as_ref().is_some_and(|c| c.url == film.url))).await;
+        assert!(read(&fc, &film.url).await.unwrap() == data);
+        let count = |n: usize| move |e: &Event| matches!(e, Event::People { people, .. } if people.len() == n);
+        until(&mut a, count(3)).await;
+        drop(link);
+        until(&mut a, count(2)).await;
+        let late = tokio::spawn({ let (fc, url) = (fc.clone(), film.url.clone()); async move { sleep(Duration::from_secs(3)).await; read(&fc, &url).await } });
+        let _link = bea.connect(&ep).await.unwrap();
+        assert!(late.await.unwrap().unwrap() == data);
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// Usa internet: cargo test -- --ignored
     #[tokio::test]
     #[ignore]
     async fn many_people_share_commands_and_chat() {
         let ((emit_a, mut a), (emit_b, mut b), (emit_c, mut c)) = (listener(), listener(), listener());
-        let (host, invite) = create("Anna".into(), Some(ch("https://example.com/1")), true, emit_a).await.unwrap();
+        let (host, invite) = create("Anna".into(), Some(ch("https://example.com/1")), true, Files::new(), emit_a).await.unwrap();
         let count = |n: usize| move |e: &Event| matches!(e, Event::People { people, .. } if people.len() == n);
-        let marco = join(&invite, "Marco".into(), emit_b).await.unwrap();
+        let marco = join(&invite, "Marco".into(), Files::new(), emit_b).await.unwrap();
         until(&mut a, count(2)).await;
         until(&mut b, |e| matches!(e, Event::State(s) if s.playing && s.channel.is_some())).await;
         // Due persone con lo stesso nome restano distinte.
-        let other = join(&invite, "Marco".into(), emit_c).await.unwrap();
+        let other = join(&invite, "Marco".into(), Files::new(), emit_c).await.unwrap();
         until(&mut a, count(3)).await;
         until(&mut b, count(3)).await;
         let Event::People { me, people, .. } = until(&mut c, count(3)).await else { panic!() };
@@ -626,7 +741,7 @@ mod tests {
 
         let last = if invite.ends_with('a') { "e" } else { "a" };
         let forged = format!("{}{last}", &invite[..invite.len() - 1]);
-        assert!(join(&forged, "Intruso".into(), listener().0).await.is_err());
+        assert!(join(&forged, "Intruso".into(), Files::new(), listener().0).await.is_err());
 
         marco.action(Action::Playing(false));
         for rx in [&mut a, &mut b, &mut c] {

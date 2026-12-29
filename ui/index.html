@@ -55,7 +55,7 @@
     <button class="icon" id="side-toggle" aria-controls="side" title="Menù canali (L)"><svg><use href="#i-side"/></svg></button>
     <button class="chip on" id="update" hidden></button>
     <button class="chip" id="recording" hidden><i class="dot"></i><span></span></button>
-    <button class="chip" id="link-toggle" popovertarget="link" title="Guarda un video di YouTube, Twitch o TikTok"><svg><use href="#i-link"/></svg><span>Apri link</span></button>
+    <button class="chip" id="link-toggle" popovertarget="link" title="Guarda un file del computer o un video di YouTube, Twitch o TikTok"><svg><use href="#i-link"/></svg><span>Apri video</span></button>
     <button class="chip" id="room-toggle" aria-expanded="false" aria-controls="room"><i class="dot"></i><span>Guarda insieme</span><svg class="chev"><use href="#i-up"/></svg></button>
     <div class="wb"><button id="w-min" aria-label="Riduci"><svg><use href="#i-min"/></svg></button><button id="w-max" aria-label="Ingrandisci"><svg><use href="#i-max"/></svg></button><button id="w-close" aria-label="Chiudi"><svg><use href="#i-x"/></svg></button></div>
   </header>
@@ -65,6 +65,7 @@
     <div id="cover"></div>
     <section id="room" class="glass" aria-label="Guarda insieme" inert></section>
     <div id="bar" class="glass">
+      <div id="seek" hidden><span></span><input type="range" min="0" step="0.1" aria-label="Posizione nel video"><span></span></div>
       <button id="play" aria-label="Riproduci"><svg><use href="#i-play"/></svg></button>
       <button class="now" id="now" popovertarget="guide" disabled><b id="now-name"></b><small id="now-info"></small></button>
       <button class="chip" id="live" hidden><i class="dot"></i><span></span></button>
@@ -87,13 +88,15 @@
 <dialog id="settings" class="glass" aria-label="Impostazioni"></dialog>
 <div id="context" class="glass" popover role="menu"></div>
 <form id="link" class="glass" popover>
+  <h2>Dal computer</h2>
+  <button class="btn" type="button" id="open-file" title="Puoi anche trascinarlo nella finestra">Scegli un file</button>
   <h2>Guarda un link</h2>
   <input class="field" id="link-url" type="text" placeholder="YouTube, Twitch o TikTok" aria-label="Link del video" autocomplete="off" spellcheck="false">
   <div class="row"><button class="btn main">Guarda</button><button class="btn" type="button" id="link-queue">Metti in coda</button></div>
   <h2>Sfoglia</h2>
   <div class="row" id="browse"><button class="btn" type="button" data-site="youtube">YouTube</button><button class="btn" type="button" data-site="twitch">Twitch</button><button class="btn" type="button" data-site="tiktok">TikTok</button></div>
   <div id="queue"></div>
-  <small>In stanza lo vedete insieme: pausa e posizione restano uguali.</small>
+  <small>In stanza lo vedete insieme. Un file basta che lo abbia uno solo.</small>
 </form>
 <div id="toasts" role="status" aria-live="polite"></div>
 </body>

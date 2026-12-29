@@ -23,5 +23,8 @@ export function videoLink(text) {
   return null;
 }
 
+/** File del computer di qualcuno: un indirizzo finto, che solo Opalcast capisce. */
+export const isFile = url => /^https:\/\/file\.opalcast\.invalid\/[0-9a-f]{32}$/.test(url);
+
 /** I link brevi di TikTok vanno prima aperti per sapere quale video sono. */
 export const isShort = text => /^https?:\/\/((vm|vt)\.tiktok\.com\/|(www\.)?tiktok\.com\/t\/)[\w-]+\/?(\?|$)/i.test(text.trim());

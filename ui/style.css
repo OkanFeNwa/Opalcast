@@ -131,6 +131,15 @@ body.mini.idle #embed{bottom:0}
 [data-state=empty] #bar{opacity:0;transform:translateY(18px);pointer-events:none;visibility:hidden}
 .idle #bar{opacity:0;transform:translateY(18px)}
 .idle #screen{cursor:none}
+/* Barra di avanzamento: una riga sopra gli altri comandi. */
+#bar:has(#seek:not([hidden])){flex-wrap:wrap;row-gap:4px}
+#seek{order:-1;flex:0 0 100%;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+#seek[hidden]{display:none}
+#seek input{flex:1;width:auto;min-width:0}
+#seek input:disabled::-webkit-slider-thumb{visibility:hidden}
+#screen:has(#seek:not([hidden])) #room{max-height:calc(100% - 126px)}
+body.fill #screen:has(#seek:not([hidden])) #room{max-height:calc(100% - 170px)}
+body.file :is(#star,#rec),body.file:not(.mine) #vlc{display:none}
 #live{display:flex;align-items:center;gap:7px;flex:none;font-variant-numeric:tabular-nums}
 #live[hidden],#source[hidden]{display:none}
 #live.now-live .dot{background:#FF6B6B}

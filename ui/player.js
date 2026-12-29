@@ -1,9 +1,11 @@
 import { $, boot, invoke, prefs } from './core.js';
-import { videoLink } from './links.js';
+import { isFile, videoLink } from './links.js';
 
 const video = $('video');
 const BUFFER = { basso: [2, 12], normal: [3, 30], alto: [6, 60] };
 let engine = null, kind = '', session = 0, watchdog, pausedAt = 0, started = false;
+/** Dove si era arrivati nel file aperto, per riprendere da lì dopo un errore. */
+let reached = 0;
 
 /** wait: millisecondi prima di dichiarare muto un canale. */
 export const player = { channel: null, playing: false, wait: 30000, onstate() {}, /** Pausa o ripresa fatta dentro il lettore di un sito. */ onuser() {}, /** Il video di un sito è finito. */ onended() {} };
@@ -35,18 +37,33 @@ function fail(text, gone = !started) {
   set('error', text, gone);
 }
 
-const UNSUPPORTED = 'Il formato video di questo canale non è supportato qui.';
+const UNSUPPORTED = 'Il formato video di questo canale non è supportato qui.', BAD_FILE = 'Questo formato non si può vedere qui: di solito vanno bene MP4 e WebM.';
 const REASONS = { 401: 'Il canale richiede un accesso.', 403: 'Il canale rifiuta il collegamento: può essere bloccato nel tuo paese.', 404: 'Il canale non esiste più a questo indirizzo.', 451: 'Il canale non è disponibile nel tuo paese.', 502: 'Il server del canale non è raggiungibile.' };
 
 export async function open(channel, playing = true) {
   stop();
   const mine = session;
   started = false;
+  if (channel.url !== player.channel?.url) reached = 0;
   Object.assign(player, { channel, playing });
   set('loading');
-  watchdog = setTimeout(() => fail('Il canale non risponde.'), player.wait);
+  watchdog = setTimeout(() => fail(isFile(channel.url) ? 'Il file non arriva.' : 'Il canale non risponde.'), player.wait);
   const link = videoLink(channel.url);
   if (link) return openEmbed(link);
+  if (isFile(channel.url)) {
+    try {
+      if (await invoke('file_kind', { url: channel.url }) !== 'file') throw BAD_FILE;
+    } catch (e) {
+      if (mine === session) fail(String(e), false);
+      return;
+    }
+    if (mine !== session) return;
+    kind = 'file';
+    video.src = `${boot.files}?${new URLSearchParams({ u: channel.url })}`;
+    if (reached) video.currentTime = reached;
+    if (player.playing) video.play().catch(() => {});
+    return;
+  }
   const src = source(channel);
   const url = `${channel.peer ? boot.peerProxy : boot.proxy}?${new URLSearchParams(src)}`;
   try {
@@ -175,7 +192,14 @@ video.addEventListener('playing', () => { started = true; clearTimeout(watchdog)
 video.addEventListener('resize', () => { if ($('screen').dataset.state === 'on') set('on', video.videoWidth ? '' : 'audio'); });
 // Se l'utente ha messo in pausa durante il caricamento, il canale è comunque pronto.
 video.addEventListener('loadeddata', () => { if (!player.playing) { clearTimeout(watchdog); video.pause(); set('on', video.videoWidth ? '' : 'audio'); } });
-video.addEventListener('error', () => { if (!engine && video.getAttribute('src')) fail(UNSUPPORTED, false); });
+video.addEventListener('error', () => { if (!engine && video.getAttribute('src')) fail(!isFile(player.channel.url) ? UNSUPPORTED : started || video.error.code === MediaError.MEDIA_ERR_NETWORK ? 'Il file si è interrotto: chi lo ha deve restare nella stanza.' : BAD_FILE, false); });
+video.addEventListener('timeupdate', () => { if (kind === 'file' && video.currentTime) reached = video.currentTime; });
+
+/** Durata di un video che non è in diretta e che Opalcast riproduce da sé, altrimenti 0. */
+export const length = () => (kind === 'file' || kind === 'hls' && !isLive()) && video.readyState && Number.isFinite(video.duration) ? video.duration : 0;
+export function seek(at) {
+  if (length()) video.currentTime = Math.min(Math.max(at, 0), length() - 0.1);
+}
 
 /** Punto di riproduzione da confrontare con quello dell'altra persona. */
 export function position() {
@@ -223,12 +247,16 @@ export function follow(theirs) {
     lastJump = Date.now();
     return order('seek', Math.max(0, theirs.at + 0.3));
   }
-  if (!video.seekable.length) return;
+  const file = isFile(player.channel.url);
+  // Mentre un file sta arrivando, un altro salto lo farebbe solo ricominciare.
+  if (!video.seekable.length || file && (video.seeking || video.readyState < 3)) return;
   const ahead = mine.kind === 'lag' ? theirs.at - mine.at : mine.at - theirs.at;
   const gap = Math.abs(ahead);
   if (!Number.isFinite(gap)) return;
+  // Un video arrivato in fondo resta fermo anche se chi ospita torna indietro.
+  if (player.playing && video.ended && gap > 1) { video.currentTime = theirs.at; video.play().catch(() => {}); return; }
   if (gap < 0.35) { video.playbackRate = 1; return; }
-  if (gap < 2.5 && player.playing) { video.playbackRate = ahead > 0 ? 0.94 : 1.06; return; }
+  if (gap < (file ? 6 : 2.5) && player.playing) { video.playbackRate = ahead > 0 ? 0.94 : 1.06; return; }
   video.playbackRate = 1;
   if (Date.now() - lastJump < 6000) return;
   lastJump = Date.now();

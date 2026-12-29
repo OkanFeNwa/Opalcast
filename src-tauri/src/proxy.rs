@@ -1,5 +1,6 @@
 //! Server locale tra il lettore e internet: evita i blocchi CORS, applica gli
 //! header chiesti dalle liste e riscrive le playlist HLS perché passino da qui.
+use crate::files::{self, Files};
 use axum::{Router, body::Body, extract::{Query, State}, http::{HeaderMap, StatusCode, header}, response::{IntoResponse, Response}, routing::get};
 use futures_util::{StreamExt, stream};
 use reqwest::{Client, Url, dns::{Addrs, Name, Resolve, Resolving}, redirect};
@@ -18,6 +19,8 @@ pub struct Proxy {
     pub peer_base: String,
     /// Pagina con i lettori di YouTube, Twitch e TikTok. È su `localhost`, l'unico nome che Twitch accetta senza https.
     pub embed: String,
+    /// File del computer, miei o di chi è nella stanza.
+    pub files: String,
     any: Client,
     public: Client,
 }
@@ -64,11 +67,11 @@ impl Resolve for PublicDns {
 }
 
 impl Proxy {
-    pub async fn start() -> Result<Self, String> {
+    pub async fn start(files: Files) -> Result<Self, String> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let token = || data_encoding::HEXLOWER.encode(&rand::random::<[u8; 16]>());
-        let (own, peer, embed) = (token(), token(), token());
+        let (own, peer, embed, disk) = (token(), token(), token(), token());
         let client = || Client::builder().user_agent(UA).connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(20));
         let public_only = redirect::Policy::custom(|a| {
             if a.previous().len() > 10 || !is_public_url(a.url()) { a.error("redirect rifiutato") } else { a.follow() }
@@ -77,12 +80,14 @@ impl Proxy {
             base: format!("http://127.0.0.1:{port}/{own}"),
             peer_base: format!("http://127.0.0.1:{port}/{peer}"),
             embed: format!("http://localhost:{port}/{embed}"),
+            files: format!("http://127.0.0.1:{port}/{disk}"),
             any: client().build().map_err(|e| e.to_string())?,
             public: client().no_proxy().dns_resolver(PublicDns).redirect(public_only).build().map_err(|e| e.to_string())?,
         };
         let app = Router::new()
             .route(&format!("/{own}"), get(serve).with_state((proxy.clone(), false)))
             .route(&format!("/{peer}"), get(serve).with_state((proxy.clone(), true)))
+            .route(&format!("/{disk}"), get(files::serve).with_state(files))
             .route(&format!("/{embed}"), get(embed_page));
         tokio::spawn(async move { axum::serve(listener, app).await });
         Ok(proxy)
@@ -276,7 +281,7 @@ mod tests {
 
     #[tokio::test]
     async fn peer_route_never_reaches_local_addresses() {
-        let proxy = Proxy::start().await.unwrap();
+        let proxy = Proxy::start(Files::new()).await.unwrap();
         let own = proxy.base.clone();
         for target in [own.as_str(), "http://localhost/", "http://192.168.1.1/"] {
             let url = format!("{}&p=0", local_url(&proxy.peer_base, &Source { u: target.into(), a: "".into(), r: "".into() }));
